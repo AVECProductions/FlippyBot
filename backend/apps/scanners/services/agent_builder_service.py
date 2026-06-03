@@ -144,13 +144,13 @@ and evaluation criteria relevant to this domain."""
                 response_mime_type='application/json',
                 system_instruction=AGENT_BUILDER_META_PROMPT
             )
-            
+
             response = self.client.models.generate_content(
-                model='gemini-2.5-pro',
+                model='gemini-3.5-flash',
                 contents=[user_prompt],
                 config=config
             )
-            
+
             # Parse response
             result = json.loads(response.text)
             
@@ -216,13 +216,13 @@ and JSON output format requirements, but apply the requested changes."""
                 response_mime_type='application/json',
                 system_instruction=AGENT_REFINE_META_PROMPT
             )
-            
+
             response = self.client.models.generate_content(
-                model='gemini-2.5-pro',
+                model='gemini-3.5-flash',
                 contents=[user_prompt],
                 config=config
             )
-            
+
             result = json.loads(response.text)
             
             # Add token usage info
