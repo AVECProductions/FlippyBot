@@ -56,11 +56,11 @@ class DynamicAgent(BaseAgent):
     
     @property
     def triage_model(self) -> str:
-        return self._agent_record.triage_model or 'gemini-2.5-pro'
-    
+        return self._agent_record.triage_model or 'gemini-3.5-flash'
+
     @property
     def analysis_model(self) -> str:
-        return self._agent_record.analysis_model or 'gemini-2.5-pro'
+        return self._agent_record.analysis_model or 'gemini-3.5-flash'
     
     def analyze(self, listing_data: Dict[str, Any], images: Optional[List[bytes]] = None) -> Dict[str, Any]:
         """

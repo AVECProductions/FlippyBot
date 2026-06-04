@@ -20,8 +20,8 @@ class Agent(models.Model):
     analysis_prompt = models.TextField(help_text="System prompt for Pass 2 (deep analysis)")
     
     # Model configuration
-    triage_model = models.CharField(max_length=100, default='gemini-2.5-pro')
-    analysis_model = models.CharField(max_length=100, default='gemini-2.5-pro')
+    triage_model = models.CharField(max_length=100, default='gemini-3.5-flash')
+    analysis_model = models.CharField(max_length=100, default='gemini-3.5-flash')
     
     # Status
     enabled = models.BooleanField(default=True, help_text="Whether this agent is active")
@@ -549,17 +549,14 @@ class LLMUsage(models.Model):
     def save(self, *args, **kwargs):
         """Calculate estimated cost on save based on Gemini pricing."""
         if self.total_tokens > 0 and self.estimated_cost_usd == 0:
-            # Gemini 2.0 Flash pricing (for triage)
-            # Input: $0.075 per 1M tokens, Output: $0.30 per 1M tokens
-            # Gemini 2.5 Pro pricing (for analysis)
-            # Input: $1.25 per 1M tokens, Output: $10 per 1M tokens
-            
             if 'flash' in self.model_name.lower() or '2.0' in self.model_name:
-                # Flash model
+                # Flash models (gemini-3.5-flash, gemini-2.0-flash, etc.)
+                # Input: $0.075/1M, Output: $0.30/1M
                 input_cost_per_million = 0.075
                 output_cost_per_million = 0.30
             else:
-                # Pro model (2.5-pro)
+                # Pro models fallback
+                # Input: $1.25/1M, Output: $10/1M
                 input_cost_per_million = 1.25
                 output_cost_per_million = 10.0
             

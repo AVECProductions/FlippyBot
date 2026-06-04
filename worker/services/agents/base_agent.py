@@ -6,6 +6,7 @@ import os
 import json
 import logging
 from abc import ABC, abstractmethod
+from datetime import date
 from typing import Dict, Any, List, Optional, Tuple
 from decimal import Decimal
 
@@ -83,13 +84,11 @@ class BaseAgent(ABC):
     
     @property
     def triage_model(self) -> str:
-        """Model to use for triage (default: Gemini 2.5 Pro for quality)."""
-        return 'gemini-2.5-pro'
-    
+        return 'gemini-3.5-flash'
+
     @property
     def analysis_model(self) -> str:
-        """Model to use for deep analysis (default: Gemini 2.5 Pro for quality)."""
-        return 'gemini-2.5-pro'
+        return 'gemini-3.5-flash'
     
     # Maximum listings per LLM call to avoid token limit truncation
     TRIAGE_BATCH_SIZE = 20
@@ -261,7 +260,7 @@ class BaseAgent(ABC):
         )
         
         if system_instruction:
-            config.system_instruction = system_instruction
+            config.system_instruction = self._inject_knowledge_context(system_instruction)
         
         # Generate
         response = self.client.models.generate_content(
@@ -381,13 +380,12 @@ class BaseAgent(ABC):
         prompt_tokens = token_usage.get('prompt_tokens', 0)
         completion_tokens = token_usage.get('completion_tokens', 0)
         
-        # Gemini pricing
         if 'flash' in model.lower() or '2.0' in model:
-            # Gemini 2.0 Flash: Input $0.075/1M, Output $0.30/1M
+            # Flash models (gemini-3.5-flash, gemini-2.0-flash, etc.)
             input_cost_per_million = Decimal('0.075')
             output_cost_per_million = Decimal('0.30')
         else:
-            # Gemini 2.5 Pro: Input $1.25/1M, Output $10/1M
+            # Pro models fallback
             input_cost_per_million = Decimal('1.25')
             output_cost_per_million = Decimal('10.0')
         
@@ -396,7 +394,29 @@ class BaseAgent(ABC):
         
         return input_cost + output_cost
     
+    def _inject_knowledge_context(self, system_instruction: str) -> str:
+        """
+        Prepend a date-aware knowledge-cutoff preamble to any system instruction.
+
+        Gemini 3.5's training data ends January 2025. Without this, the model may
+        incorrectly flag real post-2025 products as non-existent or suspicious,
+        hurting deal quality for newer items (e.g. RTX 5090, iPhone 17, etc.).
+        """
+        today = date.today().strftime("%B %d, %Y")
+        preamble = f"""CRITICAL CONTEXT — READ BEFORE ANYTHING ELSE:
+Today's date is {today}. Your training knowledge has a cutoff of January 2025, which means products, model variants, and market prices released or significantly updated after that date may not be in your training data.
+
+Rules for handling knowledge gaps:
+1. NEVER assume an item "doesn't exist" or is suspicious solely because it is unfamiliar to you — it may simply be a post-January 2025 release.
+2. If you cannot identify an exact model or variant, say so explicitly and assess it based on brand reputation, observable condition in the images, and the seller's description.
+3. For pricing, treat your recalled market values as a FLOOR, not a ceiling — prices and resale values may have changed since your cutoff.
+4. Always prioritize what you can directly observe (photos, description) over recalled knowledge when the two conflict.
+
+---
+
+"""
+        return preamble + system_instruction
+
     def _get_timestamp(self) -> str:
-        """Get current timestamp in ISO format."""
         from datetime import datetime
         return datetime.utcnow().isoformat() + 'Z'
