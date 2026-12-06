@@ -19,10 +19,13 @@ from django.utils import timezone
 
 from apps.gear.models import GearListing, PipelineEvent, Stage
 
+from .db import retry_on_locked
+
 DEFAULT_STALE_AFTER = timedelta(minutes=10)
 MAX_ERRORS = 3
 
 
+@retry_on_locked
 def claim(stage: str, service: str, limit: int = 1,
           stale_after: timedelta = DEFAULT_STALE_AFTER) -> List[GearListing]:
     now = timezone.now()
@@ -43,6 +46,7 @@ def claim(stage: str, service: str, limit: int = 1,
     return rows
 
 
+@retry_on_locked
 def advance(listing: GearListing, to_stage: str, service: str, *,
             fields: Iterable[str] = (), detail: dict | None = None,
             tokens: int = 0, cost_usd=0, duration_ms: int = 0) -> None:
@@ -60,22 +64,30 @@ def advance(listing: GearListing, to_stage: str, service: str, *,
     )
 
 
+
+
 def fail(listing: GearListing, service: str, error: str, max_errors: int = MAX_ERRORS) -> None:
     """Release a claim after an error; mark FAILED once it has failed too many times."""
+    from_stage = listing.stage
     listing.error_count += 1
     listing.last_error = error[:2000]
     listing.claimed_by = ""
     listing.claimed_at = None
-    from_stage = listing.stage
     if listing.error_count >= max_errors:
         listing.stage = Stage.FAILED
         listing.stage_changed_at = timezone.now()
-    listing.save(update_fields=["error_count", "last_error", "claimed_by", "claimed_at",
-                                "stage", "stage_changed_at"])
-    PipelineEvent.objects.create(
-        listing=listing, service=service, event="error",
-        stage_from=from_stage, stage_to=listing.stage, error=error[:2000],
-    )
+    _save_failure(listing, service, from_stage, error)
+
+
+@retry_on_locked
+def _save_failure(listing: GearListing, service: str, from_stage: str, error: str) -> None:
+    with transaction.atomic():
+        listing.save(update_fields=["error_count", "last_error", "claimed_by", "claimed_at",
+                                    "stage", "stage_changed_at"])
+        PipelineEvent.objects.create(
+            listing=listing, service=service, event="error",
+            stage_from=from_stage, stage_to=listing.stage, error=error[:2000],
+        )
 
 
 @contextmanager

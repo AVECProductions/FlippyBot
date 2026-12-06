@@ -12,7 +12,14 @@ import logging
 @api_view(['GET'])
 @permission_classes([AllowAny])
 def health_check(request):
-    return Response({'status': 'ok'})
+    """Liveness + DB check (a health check that skips the DB hides outages)."""
+    from django.db import connection
+    try:
+        with connection.cursor() as cursor:
+            cursor.execute('SELECT 1')
+        return Response({'status': 'ok', 'db': 'ok'})
+    except Exception as e:
+        return Response({'status': 'error', 'db': str(e)[:200]}, status=status.HTTP_503_SERVICE_UNAVAILABLE)
 
 logger = logging.getLogger(__name__)
 

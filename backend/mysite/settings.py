@@ -133,11 +133,15 @@ WSGI_APPLICATION = 'mysite.wsgi.application'
 USE_LOCAL_DB = config('USE_LOCAL_DB', default='False').lower() == 'true'
 
 if USE_LOCAL_DB:
-    # Local development - SQLite
+    # Local SQLite. Keep the file OUTSIDE Dropbox — syncing a live SQLite file corrupts it.
+    # WAL mode + busy timeout are applied in apps.gear.apps (connection_created signal).
+    SQLITE_PATH = Path(config('SQLITE_PATH', default=str(Path.home() / 'FlippyData' / 'flippy.sqlite3')))
+    SQLITE_PATH.parent.mkdir(parents=True, exist_ok=True)
     DATABASES = {
         'default': {
             'ENGINE': 'django.db.backends.sqlite3',
-            'NAME': BASE_DIR / 'db.sqlite3',
+            'NAME': SQLITE_PATH,
+            'OPTIONS': {'timeout': 30},
         }
     }
 else:

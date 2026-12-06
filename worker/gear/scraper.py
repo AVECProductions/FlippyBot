@@ -19,6 +19,7 @@ from django.utils import timezone
 from apps.gear.models import PipelineEvent, PipelineSettings, SearchTarget
 
 from .card_parser import Card, build_search_url, parse_card
+from .db import retry_on_locked
 from .ingest import ingest_cards
 from .relevance import is_snow_gear_title
 from .service import ServiceLoop
@@ -255,11 +256,15 @@ class ScraperService(ServiceLoop):
 
         target.last_run_at = now
         target.last_error = error[:2000]
+        self._record(target, url, result, error, int((time.perf_counter() - started) * 1000))
+        return result
+
+    @retry_on_locked
+    def _record(self, target: SearchTarget, url: str, result: dict, error: str, duration_ms: int) -> None:
         target.save(update_fields=["next_run_at", "last_run_at", "last_card_count", "last_new_count",
                                    "last_error", "consecutive_failures"])
         PipelineEvent.objects.create(
             service=self.name, event="scrape" if not error else "scrape_error",
             detail={"target": str(target), "url": url, **result},
-            duration_ms=int((time.perf_counter() - started) * 1000), error=error[:2000],
+            duration_ms=duration_ms, error=error[:2000],
         )
-        return result

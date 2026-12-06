@@ -9,8 +9,10 @@ from django.utils import timezone
 from apps.gear.models import GearListing, MarketLocation, PriceObservation, SearchDefinition, Stage
 
 from .card_parser import Card
+from .db import retry_on_locked
 
 
+@retry_on_locked
 def ingest_cards(cards: Iterable[Card], search: SearchDefinition | None,
                  location: MarketLocation | None) -> dict:
     cards = list({c.fb_item_id: c for c in cards}.values())  # dedupe within page
