@@ -7,10 +7,21 @@ import LoginView from '../views/LoginView.vue'
 import ScannerControlView from '../views/ScannerControlView.vue'
 import ScanBatchView from '../views/ScanBatchView.vue'
 import HistoryView from '../views/HistoryView.vue'
+import DealsView from '../views/DealsView.vue'
 
 const routes = [
   {
     path: '/',
+    redirect: '/deals'
+  },
+  {
+    path: '/deals',
+    name: 'deals',
+    component: DealsView,
+    meta: { requiresAuth: true }
+  },
+  {
+    path: '/home-v1',
     name: 'home',
     component: HomeView
   },

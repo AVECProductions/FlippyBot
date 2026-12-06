@@ -925,3 +925,5 @@ export const clearStuckTasks = async (force: boolean = false): Promise<any> => {
     throw new Error(error.response?.data?.error || 'Failed to clear stuck tasks');
   }
 };
+// Shared authenticated client (used by v2 gear API helpers)
+export { apiClient };

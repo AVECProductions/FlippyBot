@@ -191,6 +191,7 @@ const mobileMenuOpen = ref(false)
 const isProfileOpen = ref(false)
 
 const navLinks = [
+  { to: '/deals', label: 'Deals' },
   { to: '/agents', label: 'Agents' },
   { to: '/listings', label: 'Listings' },
   { to: '/history', label: 'History' },
