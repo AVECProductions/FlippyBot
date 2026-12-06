@@ -17,7 +17,14 @@ from django.utils import timezone
 
 from apps.gear.models import PipelineSettings, ServiceHeartbeat
 
+from .db import retry_on_locked
+
 HEARTBEAT_EVERY_S = 10
+
+
+@retry_on_locked
+def _write_heartbeat(service: str, fields: dict) -> None:
+    ServiceHeartbeat.objects.update_or_create(service=service, defaults=fields)
 
 
 class ServiceLoop(threading.Thread):
@@ -69,13 +76,10 @@ class ServiceLoop(threading.Thread):
             return
         self._last_hb = now
         try:
-            ServiceHeartbeat.objects.update_or_create(
-                service=self.name,
-                defaults={
-                    "last_seen_at": timezone.now(), "state": self.state,
-                    "detail": self.detail, "processed_total": self.processed_total,
-                },
-            )
+            _write_heartbeat(self.name, {
+                "last_seen_at": timezone.now(), "state": self.state,
+                "detail": self.detail, "processed_total": self.processed_total,
+            })
         except Exception as e:  # never let heartbeat kill the loop
             self.log.warning(f"heartbeat failed: {e}")
 
@@ -83,9 +87,7 @@ class ServiceLoop(threading.Thread):
     def run(self) -> None:
         self.log.info("starting")
         try:
-            ServiceHeartbeat.objects.update_or_create(
-                service=self.name, defaults={"started_at": timezone.now(), "state": "starting"},
-            )
+            _write_heartbeat(self.name, {"started_at": timezone.now(), "state": "starting"})
         except Exception as e:
             self.log.warning(f"could not register heartbeat: {e}")
 
