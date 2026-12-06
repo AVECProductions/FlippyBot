@@ -95,7 +95,7 @@ def identify_listing(listing: GearListing, llm, settings: PipelineSettings,
     )
     images = fetch_images(listing.photos[:MAX_PHOTOS + 2]) if listing.photos else []
     res = llm.generate(model=settings.llm_model, schema=Identification, prompt=prompt,
-                       system=IDENTIFY_SYSTEM, images=images[:MAX_PHOTOS])
+                       system=IDENTIFY_SYSTEM, images=images[:MAX_PHOTOS], fallbacks=settings.fallbacks())
     ident: Identification = res.parsed
     _save_identification(listing, ident, res, service)
     return ident
@@ -130,7 +130,7 @@ def _save_identification(listing: GearListing, ident: Identification, res, servi
             fields=["catalog_item", "category", "size_cm", "boot_mondo", "size_text", "condition_grade",
                     "condition_notes", "includes", "id_confidence", "identification"],
             detail={"catalog_item": str(listing.catalog_item) if listing.catalog_item else None,
-                    "id_confidence": listing.id_confidence, "images": res.images_sent},
+                    "id_confidence": listing.id_confidence, "images": res.images_sent, "model": res.model},
             tokens=res.tokens, cost_usd=res.cost_usd, duration_ms=res.duration_ms,
         )
 

@@ -55,8 +55,14 @@ class PipelineSettings(models.Model):
 
     # Prioritizer: listings scoring at/above this go to enrichment; below → skipped.
     priority_threshold = models.PositiveSmallIntegerField(default=35)
-    # Gemini model for all automated steps.
+    # Gemini models. Identify/value use llm_model; the high-volume prioritizer uses
+    # triage_model. On overload/timeouts each call falls back through llm_fallback_models.
     llm_model = models.CharField(max_length=60, default="gemini-3.5-flash")
+    triage_model = models.CharField(max_length=60, default="gemini-3.5-flash-lite")
+    llm_fallback_models = models.CharField(
+        max_length=300, default="gemini-3.6-flash,gemini-3.5-flash-lite,gemini-3-flash-preview",
+        help_text="Comma-separated, tried in order when the primary model is overloaded",
+    )
     # Pickup cost per round-trip mile (gas + time), used in profit math.
     pickup_cost_per_mile = models.DecimalField(max_digits=5, decimal_places=2, default=0.35)
 
@@ -72,6 +78,9 @@ class PipelineSettings(models.Model):
 
     def __str__(self):
         return "Pipeline settings"
+
+    def fallbacks(self) -> list:
+        return [m.strip() for m in self.llm_fallback_models.split(",") if m.strip()]
 
     @classmethod
     def get(cls) -> "PipelineSettings":

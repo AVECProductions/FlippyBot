@@ -404,3 +404,38 @@ class ProviderOutageTests(TestCase):
         self.assertEqual(svc.state, "llm_unavailable")
         for l in GearListing.objects.all():
             self.assertEqual((l.stage, l.claimed_by, l.error_count), (Stage.RAW, "", 0))
+
+
+class FallbackTests(SimpleTestCase):
+    def _llm(self, behaviors):
+        from gear.llm import GeminiLLM, LLMResult
+        llm = GeminiLLM.__new__(GeminiLLM)  # skip API client setup
+        tried = []
+
+        def once(model, *a):
+            tried.append(model)
+            b = behaviors[model]
+            if isinstance(b, Exception):
+                raise b
+            return LLMResult(parsed=b, model=model)
+        llm._generate_once = once
+        return llm, tried
+
+    def test_falls_back_on_overload(self):
+        llm, tried = self._llm({"a": Exception("503 UNAVAILABLE high demand"), "b": "ok"})
+        res = llm.generate(model="a", schema=None, prompt="", fallbacks=["b"])
+        self.assertEqual((res.model, tried), ("b", ["a", "b"]))
+
+    def test_quota_error_stops_immediately(self):
+        from gear.llm import LLMUnavailable
+        llm, tried = self._llm({"a": Exception("402 RESOURCE_EXHAUSTED credits depleted"), "b": "ok"})
+        with self.assertRaises(LLMUnavailable):
+            llm.generate(model="a", schema=None, prompt="", fallbacks=["b"])
+        self.assertEqual(tried, ["a"])
+
+    def test_all_overloaded(self):
+        from gear.llm import LLMUnavailable
+        llm, tried = self._llm({"a": Exception("504 DEADLINE_EXCEEDED"), "b": Exception("503 UNAVAILABLE")})
+        with self.assertRaises(LLMUnavailable):
+            llm.generate(model="a", schema=None, prompt="", fallbacks=["b"])
+        self.assertEqual(tried, ["a", "b"])

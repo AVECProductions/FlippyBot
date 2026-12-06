@@ -48,7 +48,7 @@ def prioritize_batch(listings: List[GearListing], llm, settings: PipelineSetting
     rows = [{"idx": i, "title": l.title, "price": _fmt_price(l.asking_price),
              "city": l.city_text or "?", "search": l.search_category or "?"}
             for i, l in enumerate(to_llm)]
-    res = llm.generate(model=settings.llm_model, schema=TriageBatch,
+    res = llm.generate(model=settings.triage_model, schema=TriageBatch, fallbacks=settings.fallbacks(),
                        prompt=triage_prompt(rows), system=TRIAGE_SYSTEM)
     by_idx = {it.idx: it for it in res.parsed.items}
 
@@ -71,7 +71,7 @@ def prioritize_batch(listings: List[GearListing], llm, settings: PipelineSetting
         to_stage = Stage.QUEUED if pr >= settings.priority_threshold and it.category != "other" else Stage.SKIPPED
         queue.advance(l, to_stage, service,
                       fields=["priority", "priority_reason", "category", "identification"],
-                      detail={"priority": pr, "category": it.category},
+                      detail={"priority": pr, "category": it.category, "model": res.model},
                       tokens=per_item_tokens, cost_usd=per_item_cost,
                       duration_ms=res.duration_ms // len(to_llm))
         counts["queued" if to_stage == Stage.QUEUED else "skipped"] += 1

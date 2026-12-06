@@ -47,7 +47,7 @@ def value_listing(listing: GearListing, llm, settings: PipelineSettings, service
     val, res = None, None
     if local.get("n", 0) < LOCAL_ONLY_MIN_COMPS:
         res = llm.generate(
-            model=settings.llm_model, schema=Valuation, system=VALUE_SYSTEM,
+            model=settings.llm_model, schema=Valuation, system=VALUE_SYSTEM, fallbacks=settings.fallbacks(),
             prompt=value_prompt(ident=ident, title=listing.title,
                                 asking=f"${asking:.0f}" if asking is not None else "?", local_comps=local),
         )
@@ -86,7 +86,7 @@ def _save_valuation(listing, deal, val, res, service):
             listing, Stage.JUDGED, service,
             fields=["est_resale_value", "est_profit", "confidence", "deal_score", "valuation"],
             detail={"profit": deal.profit, "confidence": deal.confidence, "score": deal.deal_score,
-                    "source": deal.breakdown["resale_source"]},
+                    "source": deal.breakdown["resale_source"], "model": res.model if res else None},
             tokens=res.tokens if res else 0, cost_usd=res.cost_usd if res else 0,
             duration_ms=res.duration_ms if res else 0,
         )

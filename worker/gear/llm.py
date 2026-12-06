@@ -85,17 +85,49 @@ def download_images(urls: Sequence[str], limit: int = 3, timeout: float = 10.0) 
     return out
 
 
+_OVERLOAD_CODES = {500, 502, 503, 504}
+
+
+def _is_overload(e: Exception) -> bool:
+    """Model-specific capacity problems — worth trying another model."""
+    code = getattr(e, "code", None) or getattr(e, "status_code", None)
+    if code in _OVERLOAD_CODES:
+        return True
+    msg = str(e).upper()
+    return any(s in msg for s in ("UNAVAILABLE", "DEADLINE", "HIGH DEMAND", "TIMED OUT", "TIMEOUT"))
+
+
 class GeminiLLM:
+    REQUEST_TIMEOUT_MS = 60_000
+
     def __init__(self, api_key: Optional[str] = None):
         from google import genai
+        from google.genai import types
         key = api_key or os.getenv("GEMINI_API_KEY") or os.getenv("GOOGLE_API_KEY")
         if not key:
             raise LLMError("GEMINI_API_KEY is not set (worker/.env)")
-        self._client = genai.Client(api_key=key)
+        self._client = genai.Client(api_key=key, http_options=types.HttpOptions(timeout=self.REQUEST_TIMEOUT_MS))
 
     def generate(self, *, model: str, schema: Type[BaseModel], prompt: str, system: str = "",
                  images: Sequence[bytes] = (), temperature: float = 0.2,
-                 max_output_tokens: int = 8192) -> LLMResult:
+                 max_output_tokens: int = 8192, fallbacks: Sequence[str] = ()) -> LLMResult:
+        """Try `model`, then each of `fallbacks` on overload/timeout. Quota/auth errors stop immediately."""
+        chain = [model] + [m for m in fallbacks if m != model]
+        last: Optional[Exception] = None
+        for m in chain:
+            try:
+                return self._generate_once(m, schema, prompt, system, images, temperature, max_output_tokens)
+            except Exception as e:
+                if _is_overload(e):
+                    log.info(f"{m} overloaded/timed out, trying next model: {str(e)[:100]}")
+                    last = e
+                    continue
+                if _provider_error(e):
+                    raise LLMUnavailable(str(e)[:300]) from e
+                raise
+        raise LLMUnavailable(f"all models overloaded ({', '.join(chain)}): {str(last)[:200]}")
+
+    def _generate_once(self, model, schema, prompt, system, images, temperature, max_output_tokens) -> LLMResult:
         from google.genai import types
 
         contents: list = [prompt]
@@ -110,12 +142,7 @@ class GeminiLLM:
             system_instruction=system or None,
         )
         start = time.perf_counter()
-        try:
-            resp = self._client.models.generate_content(model=model, contents=contents, config=config)
-        except Exception as e:
-            if _provider_error(e):
-                raise LLMUnavailable(str(e)[:300]) from e
-            raise
+        resp = self._client.models.generate_content(model=model, contents=contents, config=config)
         ms = int((time.perf_counter() - start) * 1000)
 
         parsed = getattr(resp, "parsed", None)
