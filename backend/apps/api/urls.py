@@ -9,6 +9,9 @@ urlpatterns = [
     # Listings API  
     path('', include('apps.listings.urls')),
     
+    # v2 snow gear pipeline
+    path('', include('apps.gear.urls')),
+
     # Shared services (notifications, etc.)
     path('', include('apps.shared.urls')),
 ]

@@ -13,6 +13,7 @@ from __future__ import annotations
 
 import logging
 import os
+import re
 import time
 from dataclasses import dataclass
 from typing import Any, List, Optional, Sequence, Type
@@ -97,10 +98,24 @@ def _is_overload(e: Exception) -> bool:
     return any(s in msg for s in ("UNAVAILABLE", "DEADLINE", "HIGH DEMAND", "TIMED OUT", "TIMEOUT"))
 
 
+def _is_quota(e: Exception) -> bool:
+    """429 = rate/quota limit on a model (402 = no credits at all, handled as fatal)."""
+    code = getattr(e, "code", None) or getattr(e, "status_code", None)
+    return code == 429 or ("429" in str(e)[:20] and "RESOURCE_EXHAUSTED" in str(e))
+
+
+def _retry_delay_s(e: Exception, default: float = 3600.0) -> float:
+    """Parse Google's retryDelay ('42592s') if present; cap at 12h, floor at 60s."""
+    m = re.search(r"retryDelay'?\"?:\s*'?\"?(\d+(?:\.\d+)?)s", str(e))
+    delay = float(m.group(1)) if m else default
+    return max(60.0, min(delay, 12 * 3600.0))
+
+
 class GeminiLLM:
     REQUEST_TIMEOUT_MS = 60_000
 
     def __init__(self, api_key: Optional[str] = None):
+        self._exhausted_until: dict = {}
         from google import genai
         from google.genai import types
         key = api_key or os.getenv("GEMINI_API_KEY") or os.getenv("GOOGLE_API_KEY")
@@ -114,18 +129,27 @@ class GeminiLLM:
         """Try `model`, then each of `fallbacks` on overload/timeout. Quota/auth errors stop immediately."""
         chain = [model] + [m for m in fallbacks if m != model]
         last: Optional[Exception] = None
+        now = time.monotonic()
         for m in chain:
+            if self._exhausted_until.get(m, 0) > now:
+                continue  # known out of quota; don't waste a call
             try:
                 return self._generate_once(m, schema, prompt, system, images, temperature, max_output_tokens)
             except Exception as e:
+                last = e
                 if _is_overload(e):
                     log.info(f"{m} overloaded/timed out, trying next model: {str(e)[:100]}")
-                    last = e
+                    continue
+                if _is_quota(e):
+                    # Per-model quota (e.g. free-tier daily cap): park this model, try the next.
+                    delay = _retry_delay_s(e)
+                    self._exhausted_until[m] = time.monotonic() + delay
+                    log.warning(f"{m} quota exhausted — skipping it for {delay / 60:.0f} min: {str(e)[:120]}")
                     continue
                 if _provider_error(e):
-                    raise LLMUnavailable(str(e)[:300]) from e
+                    raise LLMUnavailable(str(e)[:500]) from e
                 raise
-        raise LLMUnavailable(f"all models overloaded ({', '.join(chain)}): {str(last)[:200]}")
+        raise LLMUnavailable(f"no model available ({', '.join(chain)}): {str(last)[:400]}")
 
     def _generate_once(self, model, schema, prompt, system, images, temperature, max_output_tokens) -> LLMResult:
         from google.genai import types

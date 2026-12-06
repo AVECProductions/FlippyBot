@@ -410,6 +410,7 @@ class FallbackTests(SimpleTestCase):
     def _llm(self, behaviors):
         from gear.llm import GeminiLLM, LLMResult
         llm = GeminiLLM.__new__(GeminiLLM)  # skip API client setup
+        llm._exhausted_until = {}
         tried = []
 
         def once(model, *a):
@@ -433,9 +434,65 @@ class FallbackTests(SimpleTestCase):
             llm.generate(model="a", schema=None, prompt="", fallbacks=["b"])
         self.assertEqual(tried, ["a"])
 
+    def test_quota_429_parks_model_and_falls_back(self):
+        err = Exception("429 RESOURCE_EXHAUSTED. {'quotaId': 'PerDay-FreeTier', 'retryDelay': '42592s'}")
+        llm, tried = self._llm({"a": err, "b": "ok"})
+        self.assertEqual(llm.generate(model="a", schema=None, prompt="", fallbacks=["b"]).model, "b")
+        self.assertEqual(llm.generate(model="a", schema=None, prompt="", fallbacks=["b"]).model, "b")
+        self.assertEqual(tried, ["a", "b", "b"])  # 'a' parked after first 429
+
     def test_all_overloaded(self):
         from gear.llm import LLMUnavailable
         llm, tried = self._llm({"a": Exception("504 DEADLINE_EXCEEDED"), "b": Exception("503 UNAVAILABLE")})
         with self.assertRaises(LLMUnavailable):
             llm.generate(model="a", schema=None, prompt="", fallbacks=["b"])
         self.assertEqual(tried, ["a", "b"])
+
+
+class GearApiTests(TestCase):
+    def setUp(self):
+        from django.contrib.auth.models import User
+        from rest_framework.test import APIClient
+        self.client = APIClient()
+        self.client.force_authenticate(User.objects.create_user("u", password="p"))
+
+        def deal(item, profit, score, category="ski", **kw):
+            return GearListing.objects.create(
+                fb_item_id=item, url=f"https://x/{item}", title=f"deal {item}", stage=Stage.JUDGED,
+                asking_price=Decimal(100), est_profit=Decimal(profit), deal_score=score, confidence=80,
+                category=category, photos=[f"https://img/{item}.jpg"], **kw)
+        self.best = deal("best", 300, 240)
+        self.mid = deal("mid", 100, 80, category="snowboard")
+        self.bad = deal("bad", -50, -40)
+        self.gone = deal("gone", 500, 400, is_live=False)
+        self.dismissed = deal("dis", 400, 320, user_action="dismissed")
+        GearListing.objects.create(fb_item_id="raw", url="https://x/raw", title="raw", stage=Stage.RAW)
+
+    def test_requires_auth(self):
+        from rest_framework.test import APIClient
+        self.assertEqual(APIClient().get("/api/gear/deals/").status_code, 401)
+
+    def test_deals_ranked_and_filtered(self):
+        r = self.client.get("/api/gear/deals/")
+        self.assertEqual(r.status_code, 200)
+        self.assertEqual([d["fb_item_id"] for d in r.data], ["best", "mid", "bad"])  # no gone/dismissed/raw
+        self.assertEqual(r.data[0]["photo"], "https://img/best.jpg")
+        r = self.client.get("/api/gear/deals/?min_profit=0&category=snowboard")
+        self.assertEqual([d["fb_item_id"] for d in r.data], ["mid"])
+        r = self.client.get("/api/gear/deals/?show=dismissed")
+        self.assertEqual([d["fb_item_id"] for d in r.data], ["dis"])
+
+    def test_action(self):
+        r = self.client.post(f"/api/gear/listings/{self.best.id}/action/", {"action": "contacted"}, format="json")
+        self.assertEqual(r.status_code, 200)
+        self.best.refresh_from_db()
+        self.assertEqual(self.best.user_action, "contacted")
+        r = self.client.post(f"/api/gear/listings/{self.best.id}/action/", {"action": "bogus"}, format="json")
+        self.assertEqual(r.status_code, 400)
+
+    def test_detail_and_stats(self):
+        r = self.client.get(f"/api/gear/listings/{self.best.id}/")
+        self.assertEqual((r.status_code, r.data["title"]), (200, "deal best"))
+        r = self.client.get("/api/gear/stats/")
+        self.assertEqual(r.data["stages"]["judged"], 5)
+        self.assertEqual(r.data["deals_hot"], 1)  # best only (gone/dismissed excluded, mid < 150)
