@@ -262,14 +262,17 @@ class MarketplaceDealFinder:
                     if len(parts) < 2:
                         continue
 
-                    if self.is_dollar_integer(parts[0]) and len(parts) > 2 and self.is_dollar_integer(parts[1]):
-                        price = parts[0].strip()
-                        title = parts[2].strip()
-                        location = parts[3].strip() if len(parts) > 3 else ''
-                    else:
-                        price = parts[0].strip()
-                        title = parts[1].strip()
-                        location = parts[2].strip() if len(parts) > 2 else ''
+                    # Find first dollar-formatted part to handle FB prepending date labels like "Just listed"
+                    price_idx = next(
+                        (i for i, p in enumerate(parts) if self.is_dollar_integer(p.strip())),
+                        None
+                    )
+                    if price_idx is None or price_idx + 1 >= len(parts):
+                        continue
+
+                    price = parts[price_idx].strip()
+                    title = parts[price_idx + 1].strip()
+                    location = parts[price_idx + 2].strip() if price_idx + 2 < len(parts) else ''
 
                     if not price or not title:
                         continue

@@ -53,6 +53,7 @@ django.setup()
 
 # ─── Django imports (safe after setup) ────────────────────────────────────────
 from django.utils import timezone
+from django.db import close_old_connections
 
 from apps.scanners.models import WorkerStatus, ScannerSettings
 from services.flippy_scanner_service import FlippyScannerOrchestrator
@@ -216,6 +217,7 @@ def main_loop():
 
     while not _stop:
         try:
+            close_old_connections()
             db_settings = ScannerSettings.get_settings()
 
             if db_settings.auto_enabled:
