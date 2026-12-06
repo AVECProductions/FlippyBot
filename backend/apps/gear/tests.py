@@ -496,3 +496,78 @@ class GearApiTests(TestCase):
         r = self.client.get("/api/gear/stats/")
         self.assertEqual(r.data["stages"]["judged"], 5)
         self.assertEqual(r.data["deals_hot"], 1)  # best only (gone/dismissed excluded, mid < 150)
+
+
+class AlertTests(TestCase):
+    class FakeSender:
+        configured = True
+
+        def __init__(self):
+            self.sent = []
+
+        def send(self, msg):
+            self.sent.append(msg)
+
+    def setUp(self):
+        from .models import AlertRule
+        self.rule = AlertRule.objects.create(name="hot", min_profit=150, min_confidence=60, channels=["ntfy"])
+        self.ci = CatalogItem.objects.create(category="ski_boot", brand="Salomon", model="S/Lab MTN")
+
+    def _deal(self, profit=200, conf=90, **kw):
+        defaults = dict(fb_item_id="a1", url="https://www.facebook.com/marketplace/item/a1/", title="Salomon boots",
+                        stage=Stage.JUDGED, asking_price=Decimal(150), est_resale_value=Decimal(380),
+                        est_profit=Decimal(profit), confidence=conf, category="ski_boot", catalog_item=self.ci,
+                        boot_mondo=Decimal("26.5"), condition_grade="B", city_text="Arvada, CO", distance_mi=8.8,
+                        photos=["https://img/1.jpg"], valuation={"llm": {"reasoning": "Popular touring boot."}})
+        defaults.update(kw)
+        return GearListing.objects.create(**defaults)
+
+    def test_alerts_once_then_realerts_on_profit_jump(self):
+        from gear.alerts import maybe_alert
+        sender = self.FakeSender()
+        l = self._deal()
+        self.assertTrue(maybe_alert(l, sender=sender))
+        self.assertFalse(maybe_alert(l, sender=sender))          # no duplicate
+        l.est_profit = Decimal(230)                              # +30: not enough
+        self.assertFalse(maybe_alert(l, sender=sender))
+        l.est_profit = Decimal(260)                              # +60 since alert: price drop alert
+        self.assertTrue(maybe_alert(l, sender=sender))
+        self.assertEqual(len(sender.sent), 2)
+        self.assertTrue(sender.sent[1]["title"].startswith("Price drop!"))
+        l.refresh_from_db()
+        self.assertEqual(l.alerted_profit, Decimal(260))
+        self.assertEqual(PipelineEvent.objects.filter(event="alert").count(), 2)
+
+    def test_thresholds_and_exclusions(self):
+        from gear.alerts import maybe_alert
+        sender = self.FakeSender()
+        self.assertFalse(maybe_alert(self._deal(profit=100, fb_item_id="lo"), sender=sender))
+        self.assertFalse(maybe_alert(self._deal(conf=40, fb_item_id="lc"), sender=sender))
+        self.assertFalse(maybe_alert(self._deal(fb_item_id="gone", is_live=False), sender=sender))
+        self.assertFalse(maybe_alert(self._deal(fb_item_id="dis", user_action="dismissed"), sender=sender))
+        self.rule.max_distance_mi = 5
+        self.rule.save()
+        self.assertFalse(maybe_alert(self._deal(fb_item_id="far"), sender=sender))
+        self.assertEqual(sender.sent, [])
+
+    def test_message_format(self):
+        from gear.alerts import build_message
+        m = build_message(self._deal())
+        self.assertEqual(m["title"], "+$200 · Salomon S/Lab MTN mondo 26.5")
+        self.assertIn("$150 asking → ~$380 resale", m["message"])
+        self.assertIn("Arvada, CO (9 mi)", m["message"])
+        self.assertEqual(m["click"], "https://www.facebook.com/marketplace/item/a1/")
+        self.assertEqual(m["attach"], "https://img/1.jpg")
+        self.assertEqual(m["priority"], 4)
+        self.assertEqual(build_message(self._deal(profit=350, fb_item_id="big"))["priority"], 5)
+
+    def test_sender_failure_never_raises(self):
+        from gear.alerts import maybe_alert
+
+        class Boom(self.FakeSender):
+            def send(self, msg):
+                raise RuntimeError("network down")
+        l = self._deal()
+        self.assertFalse(maybe_alert(l, sender=Boom()))
+        l.refresh_from_db()
+        self.assertIsNone(l.alerted_at)  # will retry on next valuation

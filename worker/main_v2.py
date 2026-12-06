@@ -108,13 +108,38 @@ def test_scrape(query: str, slug: str, headed: bool) -> int:
     return 0 if cards else 1
 
 
+def test_alert() -> int:
+    """Send the current best deal (or a sample) to ntfy as a [TEST] alert. Doesn't mark anything alerted."""
+    from apps.gear.models import GearListing, Stage
+    from gear.alerts import NtfySender, build_message
+
+    sender = NtfySender()
+    if not sender.configured:
+        print("NTFY_TOPIC is not set in worker/.env")
+        return 1
+    best = (GearListing.objects.filter(stage=Stage.JUDGED, is_live=True, est_profit__isnull=False)
+            .order_by("-deal_score").first())
+    if best:
+        msg = build_message(best)
+        msg["title"] = "[TEST] " + msg["title"]
+    else:
+        msg = {"title": "[TEST] FLIPPY alerts are working", "message": "No judged deals yet.", "tags": ["ski"]}
+    sender.send(msg)
+    print(f"Sent to {sender.server}/{sender.topic[:10]}…: {msg['title']}")
+    return 0
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(description="FLIPPY v2 worker")
     parser.add_argument("--services", default=",".join(SERVICES), help="comma-separated service names")
     parser.add_argument("--headed", action="store_true", help="show the browser window")
     parser.add_argument("--test-scrape", metavar="QUERY", help="fetch one search page and print cards")
     parser.add_argument("--slug", default="denver", help="marketplace slug for --test-scrape")
+    parser.add_argument("--test-alert", action="store_true", help="send a [TEST] deal alert to ntfy")
     args = parser.parse_args()
+
+    if args.test_alert:
+        return test_alert()
 
     if args.test_scrape:
         return test_scrape(args.test_scrape, args.slug, args.headed)

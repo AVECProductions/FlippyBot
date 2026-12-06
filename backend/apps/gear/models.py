@@ -240,6 +240,8 @@ class GearListing(models.Model):
     deal_score = models.FloatField(null=True, blank=True, db_index=True)
     valuation = models.JSONField(default=dict, blank=True)
     alerted_at = models.DateTimeField(null=True, blank=True)
+    alerted_profit = models.DecimalField(max_digits=9, decimal_places=2, null=True, blank=True,
+                                         help_text="Profit at last alert; re-alert only if it rises meaningfully")
 
     # User feedback
     class UserAction(models.TextChoices):
@@ -338,7 +340,7 @@ class AlertRule(models.Model):
     min_profit = models.DecimalField(max_digits=8, decimal_places=2, default=150)
     min_confidence = models.PositiveSmallIntegerField(default=60)
     max_distance_mi = models.PositiveIntegerField(null=True, blank=True)
-    channels = models.JSONField(default=list, blank=True, help_text='e.g. ["push", "email"]')
+    channels = models.JSONField(default=list, blank=True, help_text='e.g. ["ntfy"]')
     enabled = models.BooleanField(default=True)
 
     def __str__(self):

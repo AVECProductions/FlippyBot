@@ -16,6 +16,7 @@ from django.utils import timezone
 from apps.gear.models import GearListing, PipelineSettings, Stage
 
 from . import queue
+from .alerts import maybe_alert
 from .db import retry_on_locked
 from .llm import LLMUnavailable
 from .geo import is_shipping_only
@@ -124,6 +125,7 @@ class ValuatorService(ServiceLoop):
             self.log.warning(f"valuation failed for {listing.fb_item_id}: {e}")
             return True
         self.processed_total += 1
+        maybe_alert(listing)
         profit = f"${deal.profit:+.0f}" if deal.profit is not None else "n/a"
         self.log.info(f"judged {listing}: resale ${deal.resale or 0:.0f}, profit {profit}, "
                       f"conf {deal.confidence}, score {deal.deal_score}")

@@ -81,7 +81,7 @@ class Command(BaseCommand):
             self.stdout.write(f"reset schedule on {n} targets")
 
         AlertRule.objects.get_or_create(
-            name="Default", defaults={"min_profit": 150, "min_confidence": 60, "channels": ["push", "email"]},
+            name="Default", defaults={"min_profit": 150, "min_confidence": 60, "channels": ["ntfy"]},
         )
         self.stdout.write(self.style.SUCCESS(
             f"Done: {MarketLocation.objects.count()} locations, "
