@@ -1,0 +1,113 @@
+"""
+Gemini wrapper for the v2 pipeline.
+
+- Structured output: pass a Pydantic model as `schema`; you get a validated
+  instance back (no hand-rolled JSON parsing → no "Extra data" failures).
+- Optional images (downloaded from fbcdn URLs, failures skipped).
+- Returns token usage + estimated cost so every call lands in PipelineEvent.
+
+Services take an `llm` object with a `.generate(...)` method, so tests can pass
+a stub instead of calling the API.
+"""
+from __future__ import annotations
+
+import logging
+import os
+import time
+from dataclasses import dataclass
+from typing import Any, List, Optional, Sequence, Type
+
+import httpx
+from pydantic import BaseModel
+
+log = logging.getLogger("flippy.llm")
+
+# Estimated $/1M tokens. Update if pricing changes; only used for cost reporting.
+PRICE_PER_M = {
+    "flash": (0.30, 2.50),
+    "pro": (1.25, 10.00),
+}
+IMAGE_UA = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36"
+
+
+@dataclass
+class LLMResult:
+    parsed: Any
+    model: str
+    tokens_in: int = 0
+    tokens_out: int = 0
+    duration_ms: int = 0
+    images_sent: int = 0
+
+    @property
+    def tokens(self) -> int:
+        return self.tokens_in + self.tokens_out
+
+    @property
+    def cost_usd(self) -> float:
+        tier = "pro" if "pro" in self.model.lower() else "flash"
+        pin, pout = PRICE_PER_M[tier]
+        return round(self.tokens_in / 1e6 * pin + self.tokens_out / 1e6 * pout, 6)
+
+
+class LLMError(Exception):
+    pass
+
+
+def download_images(urls: Sequence[str], limit: int = 3, timeout: float = 10.0) -> List[bytes]:
+    out: List[bytes] = []
+    with httpx.Client(timeout=timeout, headers={"User-Agent": IMAGE_UA}, follow_redirects=True) as client:
+        for url in urls:
+            if len(out) >= limit:
+                break
+            try:
+                r = client.get(url)
+                if r.status_code == 200 and r.content:
+                    out.append(r.content)
+            except Exception as e:
+                log.debug(f"image download failed: {e}")
+    return out
+
+
+class GeminiLLM:
+    def __init__(self, api_key: Optional[str] = None):
+        from google import genai
+        key = api_key or os.getenv("GEMINI_API_KEY") or os.getenv("GOOGLE_API_KEY")
+        if not key:
+            raise LLMError("GEMINI_API_KEY is not set (worker/.env)")
+        self._client = genai.Client(api_key=key)
+
+    def generate(self, *, model: str, schema: Type[BaseModel], prompt: str, system: str = "",
+                 images: Sequence[bytes] = (), temperature: float = 0.2,
+                 max_output_tokens: int = 8192) -> LLMResult:
+        from google.genai import types
+
+        contents: list = [prompt]
+        for img in images:
+            contents.append(types.Part.from_bytes(data=img, mime_type="image/jpeg"))
+
+        config = types.GenerateContentConfig(
+            temperature=temperature,
+            max_output_tokens=max_output_tokens,
+            response_mime_type="application/json",
+            response_schema=schema,
+            system_instruction=system or None,
+        )
+        start = time.perf_counter()
+        resp = self._client.models.generate_content(model=model, contents=contents, config=config)
+        ms = int((time.perf_counter() - start) * 1000)
+
+        parsed = getattr(resp, "parsed", None)
+        if parsed is None:
+            text = getattr(resp, "text", "") or ""
+            try:
+                parsed = schema.model_validate_json(text)
+            except Exception as e:
+                raise LLMError(f"unparseable response ({e}); head={text[:200]!r}")
+
+        usage = getattr(resp, "usage_metadata", None)
+        return LLMResult(
+            parsed=parsed, model=model, duration_ms=ms, images_sent=len(images),
+            tokens_in=getattr(usage, "prompt_token_count", 0) or 0,
+            tokens_out=getattr(usage, "candidates_token_count", 0) or 0,
+        )

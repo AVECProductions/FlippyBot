@@ -58,7 +58,11 @@ def ingest_cards(cards: Iterable[Card], search: SearchDefinition | None,
                 listing.asking_price = c.price
                 update.append("asking_price")
                 price_changes += 1
-                # TODO(Phase B): if already judged, re-run valuation on price drop.
+                # Already valued? Re-value at the new price (identification is still good).
+                if listing.stage == Stage.JUDGED and not listing.claimed_by:
+                    listing.stage = Stage.IDENTIFIED
+                    listing.stage_changed_at = now
+                    update += ["stage", "stage_changed_at"]
             if c.thumb_url and not listing.thumb_url:
                 listing.thumb_url = c.thumb_url
                 update.append("thumb_url")

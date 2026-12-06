@@ -70,17 +70,25 @@ import django  # noqa: E402
 django.setup()
 
 from apps.scanners.models import WorkerStatus  # noqa: E402
+from gear.enricher import EnricherService  # noqa: E402
+from gear.identifier import IdentifierService  # noqa: E402
+from gear.prioritizer import PrioritizerService  # noqa: E402
 from gear.scraper import ScraperService  # noqa: E402
+from gear.valuator import ValuatorService  # noqa: E402
 
 SERVICES = {
     "scraper": ScraperService,
-    # Phase B: "prioritizer", "enricher", "identifier", "valuator"
+    "prioritizer": PrioritizerService,
+    "enricher": EnricherService,
+    "identifier": IdentifierService,
+    "valuator": ValuatorService,
 }
+BROWSER_SERVICES = {"scraper", "enricher"}
 
 
 def test_scrape(query: str, slug: str, headed: bool) -> int:
     from gear.card_parser import build_search_url
-    from gear.scraper import FacebookBrowser
+    from gear.browser import FacebookBrowser
 
     url = build_search_url(slug, query)
     print(f"Fetching {url}")
@@ -128,7 +136,7 @@ def main() -> int:
     threads = []
     for n in names:
         cls = SERVICES[n]
-        t = cls(stop, headless=not args.headed) if n == "scraper" else cls(stop)
+        t = cls(stop, headless=not args.headed) if n in BROWSER_SERVICES else cls(stop)
         t.start()
         threads.append(t)
     log.info(f"v2 worker running: {', '.join(names)}")

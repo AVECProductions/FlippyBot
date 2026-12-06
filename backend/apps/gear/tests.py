@@ -180,3 +180,203 @@ class RelevanceTests(SimpleTestCase):
         from gear.relevance import is_snow_gear_title
         for t in self.DROP:
             self.assertFalse(is_snow_gear_title(t), t)
+
+
+# ─── Phase B: AI pipeline (stub LLM, no API calls) ────────────────────────────
+
+from gear.browser import ListingUnavailable, parse_detail, parse_listed_ago  # noqa: E402
+from gear.geo import driving_miles  # noqa: E402
+from gear.llm import LLMResult  # noqa: E402
+from gear import prompts as P  # noqa: E402
+from gear.scoring import DealInputs, comps_stats, compute_deal, tier0_reject_reason  # noqa: E402
+
+from .models import CatalogItem, PipelineSettings  # noqa: E402
+
+
+class StubLLM:
+    """Returns canned structured outputs keyed by schema; records calls."""
+
+    def __init__(self, triage=None, ident=None, value=None):
+        self.triage, self.ident, self.value = triage, ident, value
+        self.calls = []
+
+    def generate(self, *, model, schema, prompt, system="", images=(), **kw):
+        self.calls.append(schema.__name__)
+        parsed = {P.TriageBatch: self.triage, P.Identification: self.ident, P.Valuation: self.value}[schema]
+        return LLMResult(parsed=parsed, model=model, tokens_in=1000, tokens_out=200, images_sent=len(images))
+
+
+def make_ident(**over):
+    base = dict(category="ski", is_kids=False, is_multi_item=False, brand="volkl", model="Mantra M6",
+                model_year_min=2021, model_year_max=2023, size_cm=177, boot_mondo=None, size_text="177cm",
+                gender="mens", includes=P.Includes(bindings=True, bindings_model="Marker Griffon", boots=False,
+                                                   poles=False, other=""),
+                condition_grade="B", condition_notes="light base scratches", red_flags=[],
+                catalog_match_id=None, retail_price_new_usd=850, id_confidence=90)
+    base.update(over)
+    return P.Identification(**base)
+
+
+def fake_images(urls):
+    return [b"img"] * len(urls)
+
+
+class DetailParseTests(SimpleTestCase):
+    def test_price_drop_seller_brand(self):
+        text = ("Atomic Bent 110\n$1,100$1,200\nSporting Goods\nListed a week ago in Denver, CO\nDetails\n"
+                "Condition\nUsed - like new\nBrand\nAtomic\nLightly used\nSeller information\nSeller details\n"
+                "Anthony\n(74)\nHighly rated on Marketplace\nJoined Facebook in 2008")
+        d = parse_detail({"page_text": text, "photos": ["x"], "title": "Atomic Bent 110"})
+        self.assertEqual(d["price"], Decimal("1100"))
+        self.assertEqual(d["condition"], "Used - like new")
+        self.assertEqual(d["listed"], {"minutes_ago": 10080, "city": "Denver, CO"})
+        self.assertEqual(d["seller"], {"name": "Anthony", "review_count": 74, "joined_year": 2008,
+                                       "highly_rated": True})
+        self.assertEqual(d["brand_field"], "Atomic")
+
+    def test_listed_ago(self):
+        self.assertEqual(parse_listed_ago("Listed 3 hours ago in Boulder, CO")["minutes_ago"], 180)
+        self.assertEqual(parse_listed_ago("Listed about an hour ago")["minutes_ago"], 60)
+
+    def test_unavailable(self):
+        with self.assertRaises(ListingUnavailable):
+            parse_detail({"page_text": "This listing is no longer available", "photos": []})
+
+
+class ScoringTests(SimpleTestCase):
+    def test_tier0(self):
+        self.assertEqual(tier0_reject_reason("ISO Volkl skis 177", Decimal(100)), "wanted/ISO post")
+        self.assertEqual(tier0_reject_reason("Skis", None), "no price")
+        self.assertIsNone(tier0_reject_reason("Volkl Mantra", Decimal(0)))
+
+    def test_comps_stats_trims_outliers(self):
+        s = comps_stats([100, 300, 310, 320, 330, 340, 2000])
+        self.assertEqual(s["n"], 5)
+        self.assertEqual(s["median"], 320)
+
+    def test_compute_deal(self):
+        d = compute_deal(DealInputs(asking=200, llm_resale=500, llm_confidence=80, local={"n": 0},
+                                    id_confidence=90, distance_mi=20, cost_per_mile=0.35,
+                                    condition_grade="B"))
+        # 500 - 200 - pickup(20*2*0.35=14) - 5% friction(25) = 261
+        self.assertEqual(d.profit, 261.0)
+        self.assertEqual(d.confidence, 85)
+        self.assertAlmostEqual(d.deal_score, 261 * 0.85, places=2)
+
+    def test_penalties(self):
+        d = compute_deal(DealInputs(asking=100, llm_resale=300, llm_confidence=80, local={"n": 0},
+                                    id_confidence=80, distance_mi=None, cost_per_mile=0.35,
+                                    shipping_only=True, multi_item=True, red_flags=["a", "b"],
+                                    condition_grade="?"))
+        self.assertEqual(d.confidence, 80 - 15 - 10 - 10 - 10)
+        self.assertEqual(d.breakdown["pickup_cost"], 0.0)
+
+    def test_blend_with_local(self):
+        d = compute_deal(DealInputs(asking=100, llm_resale=400, llm_confidence=70,
+                                    local={"n": 10, "median": 500, "min": 400, "max": 600},
+                                    id_confidence=90, distance_mi=0, cost_per_mile=0.35, condition_grade="A"))
+        # local sale 500*0.88=440, local weight 0.8 → 0.8*440 + 0.2*400 = 432
+        self.assertAlmostEqual(d.resale, 432.0)
+
+    def test_geo(self):
+        self.assertIsNone(driving_miles("Nowhereville, CO", (39.739, -104.990)))
+        self.assertGreater(driving_miles("Boulder, CO", (39.739, -104.990)), 20)
+
+
+class PipelineStageTests(TestCase):
+    def setUp(self):
+        self.settings = PipelineSettings.get()
+
+    def _listing(self, item, title, price, stage=Stage.RAW, **kw):
+        return GearListing.objects.create(fb_item_id=item, url=f"https://x/{item}", title=title,
+                                          asking_price=Decimal(price) if price is not None else None,
+                                          stage=stage, city_text="Denver, CO", **kw)
+
+    def test_prioritizer(self):
+        from gear.prioritizer import prioritize_batch
+        a = self._listing("a", "Volkl Mantra 177 w/ Griffons", 150)
+        b = self._listing("b", "Kids snow pants", 10)
+        c = self._listing("c", "ISO Black Crows Atris", 300)
+        triage = P.TriageBatch(items=[
+            P.TriageItem(idx=0, category="ski", brand="Volkl", model_guess="Mantra", is_kids=False,
+                         priority=85, reason="cheap Mantras"),
+            P.TriageItem(idx=1, category="other", brand="", model_guess="", is_kids=True,
+                         priority=40, reason="clothing"),
+        ])
+        llm = StubLLM(triage=triage)
+        counts = prioritize_batch(queue.claim(Stage.RAW, "prioritizer", limit=10), llm, self.settings)
+        self.assertEqual(counts["rule_skipped"], 1)
+        for obj in (a, b, c):
+            obj.refresh_from_db()
+        self.assertEqual((a.stage, a.priority, a.category), (Stage.QUEUED, 85, "ski"))
+        self.assertEqual((b.stage, b.priority), (Stage.SKIPPED, 0))   # "other" forced to 0
+        self.assertEqual(c.stage, Stage.SKIPPED)                      # ISO rule, no LLM
+        self.assertEqual(llm.calls, ["TriageBatch"])
+
+    def test_identify_creates_then_matches_catalog(self):
+        from gear.identifier import identify_listing
+        l1 = self._listing("i1", "Volkl Mantra 177", 200, stage=Stage.ENRICHED, photos=["u1", "u2"])
+        l2 = self._listing("i2", "Mantra M6 skis", 250, stage=Stage.ENRICHED)
+        llm = StubLLM(ident=make_ident())
+        identify_listing(queue.claim(Stage.ENRICHED, "identifier")[0], llm, self.settings, fetch_images=fake_images)
+        identify_listing(queue.claim(Stage.ENRICHED, "identifier")[0], llm, self.settings, fetch_images=fake_images)
+        l1.refresh_from_db()
+        l2.refresh_from_db()
+        self.assertEqual(CatalogItem.objects.count(), 1)
+        ci = CatalogItem.objects.get()
+        self.assertEqual((ci.brand, ci.model, ci.year_min, ci.year_max), ("Volkl", "Mantra M6", 2021, 2023))
+        self.assertEqual(l1.catalog_item, ci)
+        self.assertEqual(l2.catalog_item, ci)
+        self.assertEqual((l1.stage, l1.size_cm, l1.condition_grade, l1.id_confidence),
+                         (Stage.IDENTIFIED, 177, "B", 90))
+        self.assertEqual(l1.identification["images_sent"], 2)
+
+    def test_identify_out_of_scope(self):
+        from gear.identifier import identify_listing
+        l = self._listing("o", "Thule ski rack", 100, stage=Stage.ENRICHED)
+        identify_listing(queue.claim(Stage.ENRICHED, "identifier")[0],
+                         StubLLM(ident=make_ident(category="other")), self.settings, fetch_images=fake_images)
+        l.refresh_from_db()
+        self.assertEqual(l.stage, Stage.SKIPPED)
+        self.assertEqual(CatalogItem.objects.count(), 0)
+
+    def _identified(self, item, price, ci, size=177):
+        return self._listing(item, "Volkl Mantra", price, stage=Stage.IDENTIFIED, catalog_item=ci, category="ski",
+                             size_cm=size, id_confidence=90, condition_grade="B", distance_mi=10,
+                             identification={"identify": make_ident().model_dump()})
+
+    def test_valuator_with_llm(self):
+        from gear.valuator import value_listing
+        ci = CatalogItem.objects.create(category="ski", brand="Volkl", model="Mantra M6")
+        l = self._identified("v1", 200, ci)
+        val = P.Valuation(resale_value_usd=450, quick_sale_usd=380, sell_days_estimate=10, demand="high",
+                          confidence=80, reasoning="popular ski")
+        llm = StubLLM(value=val)
+        value_listing(queue.claim(Stage.IDENTIFIED, "valuator")[0], llm, self.settings)
+        l.refresh_from_db()
+        self.assertEqual(l.stage, Stage.JUDGED)
+        # 450 - 200 - pickup(10*2*0.35=7) - friction(22.5) = 220.5
+        self.assertEqual(float(l.est_profit), 220.5)
+        self.assertEqual(llm.calls, ["Valuation"])
+        self.assertEqual(l.valuation["resale_source"], "llm")
+
+    def test_valuator_uses_local_comps_only(self):
+        from gear.valuator import value_listing
+        ci = CatalogItem.objects.create(category="ski", brand="Volkl", model="Mantra M6")
+        for i, p in enumerate([400, 420, 450, 460, 480]):
+            self._listing(f"comp{i}", "Mantra", p, stage=Stage.JUDGED, catalog_item=ci, category="ski", size_cm=178)
+        self._listing("farsize", "Mantra", 100, stage=Stage.JUDGED, catalog_item=ci, category="ski", size_cm=150)
+        self._identified("v2", 200, ci)
+        llm = StubLLM()
+        deal = value_listing(queue.claim(Stage.IDENTIFIED, "valuator")[0], llm, self.settings)
+        self.assertEqual(llm.calls, [])                              # no LLM needed
+        self.assertEqual(deal.breakdown["local_comps"]["n"], 5)      # 150cm excluded by size window
+        self.assertAlmostEqual(deal.resale, 450 * 0.88)
+
+    def test_price_drop_requeues_judged(self):
+        loc = MarketLocation.objects.create(name="Denver", fb_slug="denver")
+        s = SearchDefinition.objects.create(name="Skis", query="skis", category=Category.SKI)
+        ingest_cards([parse_card("/marketplace/item/777/", "$300\nVolkl Mantra\nDenver, CO")], s, loc)
+        GearListing.objects.filter(fb_item_id="777").update(stage=Stage.JUDGED)
+        ingest_cards([parse_card("/marketplace/item/777/", "$220\n$300\nVolkl Mantra\nDenver, CO")], s, loc)
+        self.assertEqual(GearListing.objects.get(fb_item_id="777").stage, Stage.IDENTIFIED)

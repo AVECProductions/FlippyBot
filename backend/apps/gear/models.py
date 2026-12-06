@@ -53,6 +53,13 @@ class PipelineSettings(models.Model):
     schedule_end = models.TimeField(default=datetime.time(23, 30))
     schedule_timezone = models.CharField(max_length=64, default="America/Denver")
 
+    # Prioritizer: listings scoring at/above this go to enrichment; below → skipped.
+    priority_threshold = models.PositiveSmallIntegerField(default=35)
+    # Gemini model for all automated steps.
+    llm_model = models.CharField(max_length=60, default="gemini-3.5-flash")
+    # Pickup cost per round-trip mile (gas + time), used in profit math.
+    pickup_cost_per_mile = models.DecimalField(max_digits=5, decimal_places=2, default=0.35)
+
     # Home base for pickup-distance math (defaults: Denver)
     home_lat = models.FloatField(default=39.7392)
     home_lon = models.FloatField(default=-104.9903)

@@ -4,7 +4,7 @@ import logging
 import random
 import time
 
-from django.db import OperationalError
+from django.db import OperationalError, connection
 
 log = logging.getLogger("flippy.db")
 
@@ -22,7 +22,9 @@ def retry_on_locked(fn=None, *, attempts: int = 6, base_delay: float = 0.25):
                 try:
                     return func(*args, **kwargs)
                 except OperationalError as e:
-                    if "locked" not in str(e).lower() or i == attempts - 1:
+                    # Inside an outer atomic block a retry can't help (the transaction is
+                    # already broken) — re-raise so the outermost retry_on_locked redoes it all.
+                    if "locked" not in str(e).lower() or i == attempts - 1 or connection.in_atomic_block:
                         raise
                     delay = base_delay * (2 ** i) * random.uniform(0.8, 1.3)
                     log.debug(f"{func.__name__}: database locked, retry {i + 1} in {delay:.2f}s")
