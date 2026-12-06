@@ -17,6 +17,7 @@ from apps.gear.models import GearListing, PipelineSettings, Stage
 
 from . import queue
 from .db import retry_on_locked
+from .llm import LLMUnavailable
 from .geo import is_shipping_only
 from .prompts import VALUE_SYSTEM, Valuation, value_prompt
 from .scoring import LOCAL_ONLY_MIN_COMPS, DealInputs, comps_stats, compute_deal, size_window
@@ -115,6 +116,9 @@ class ValuatorService(ServiceLoop):
         self.heartbeat(force=True)
         try:
             deal = value_listing(listing, self.llm, settings, service=self.name)
+        except LLMUnavailable as e:
+            queue.release([listing])
+            return self.provider_down(e)
         except Exception as e:
             queue.fail(listing, self.name, f"{type(e).__name__}: {e}")
             self.log.warning(f"valuation failed for {listing.fb_item_id}: {e}")

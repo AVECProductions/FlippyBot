@@ -16,6 +16,7 @@ from apps.gear.models import CatalogItem, GearListing, PipelineSettings, Stage
 
 from . import queue
 from .db import retry_on_locked
+from .llm import LLMUnavailable
 from .llm import download_images
 from .prompts import IDENTIFY_SYSTEM, Identification, identify_prompt
 from .service import ServiceLoop
@@ -166,6 +167,9 @@ class IdentifierService(ServiceLoop):
         self.heartbeat(force=True)
         try:
             ident = identify_listing(listing, self.llm, settings, service=self.name)
+        except LLMUnavailable as e:
+            queue.release([listing])
+            return self.provider_down(e)
         except Exception as e:
             queue.fail(listing, self.name, f"{type(e).__name__}: {e}")
             self.log.warning(f"identify failed for {listing.fb_item_id}: {e}")

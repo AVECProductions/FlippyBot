@@ -66,6 +66,15 @@ def advance(listing: GearListing, to_stage: str, service: str, *,
 
 
 
+@retry_on_locked
+def release(listings: Iterable[GearListing]) -> None:
+    """Give claims back without counting an error (e.g. the LLM provider is down)."""
+    ids = [l.pk for l in listings]
+    GearListing.objects.filter(pk__in=ids).update(claimed_by="", claimed_at=None)
+    for l in listings:
+        l.claimed_by, l.claimed_at = "", None
+
+
 def fail(listing: GearListing, service: str, error: str, max_errors: int = MAX_ERRORS) -> None:
     """Release a claim after an error; mark FAILED once it has failed too many times."""
     from_stage = listing.stage

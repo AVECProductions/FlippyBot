@@ -46,6 +46,16 @@ class ServiceLoop(threading.Thread):
         raise NotImplementedError
 
     # ── helpers ──────────────────────────────────────────────────────────────
+    provider_backoff_s: float = 300.0
+
+    def provider_down(self, err: Exception) -> bool:
+        """LLM provider unavailable (credits/quota/outage): pause without blaming listings."""
+        self.set_state("llm_unavailable", f"{err}"[:300])
+        self.heartbeat(force=True)
+        self.log.warning(f"LLM provider unavailable — pausing {self.provider_backoff_s / 60:.0f} min: {str(err)[:160]}")
+        self.sleep(self.provider_backoff_s)
+        return False
+
     def sleep(self, seconds: float) -> bool:
         """Interruptible sleep. Returns False if the worker is stopping."""
         return not self.stop_event.wait(max(0.0, seconds))

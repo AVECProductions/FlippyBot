@@ -12,6 +12,7 @@ from apps.gear.models import GearListing, PipelineSettings, Stage
 
 from . import queue
 from .db import retry_on_locked
+from .llm import LLMUnavailable
 from .prompts import TRIAGE_SYSTEM, TriageBatch, triage_prompt
 from .scoring import tier0_reject_reason
 from .service import ServiceLoop
@@ -101,6 +102,9 @@ class PrioritizerService(ServiceLoop):
         self.heartbeat(force=True)
         try:
             counts = prioritize_batch(batch, self.llm, settings, self.name)
+        except LLMUnavailable as e:
+            queue.release(batch)
+            return self.provider_down(e)
         except Exception as e:
             self.log.warning(f"batch failed: {e}")
             for l in batch:

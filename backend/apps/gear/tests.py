@@ -380,3 +380,27 @@ class PipelineStageTests(TestCase):
         GearListing.objects.filter(fb_item_id="777").update(stage=Stage.JUDGED)
         ingest_cards([parse_card("/marketplace/item/777/", "$220\n$300\nVolkl Mantra\nDenver, CO")], s, loc)
         self.assertEqual(GearListing.objects.get(fb_item_id="777").stage, Stage.IDENTIFIED)
+
+
+class ProviderOutageTests(TestCase):
+    """A billing/quota outage must not burn listings' error budget."""
+
+    def test_prioritizer_releases_on_llm_unavailable(self):
+        import threading
+        from gear.llm import LLMUnavailable
+        from gear.prioritizer import PrioritizerService
+
+        class DownLLM:
+            def generate(self, **kw):
+                raise LLMUnavailable("402 RESOURCE_EXHAUSTED: prepayment credits are depleted")
+
+        for i in range(3):
+            GearListing.objects.create(fb_item_id=f"d{i}", url=f"https://x/{i}", title="Volkl skis",
+                                       asking_price=Decimal(100), stage=Stage.RAW)
+        stop = threading.Event()
+        stop.set()  # makes the provider backoff sleep return immediately
+        svc = PrioritizerService(stop, llm=DownLLM())
+        self.assertFalse(svc.tick(PipelineSettings.get()))
+        self.assertEqual(svc.state, "llm_unavailable")
+        for l in GearListing.objects.all():
+            self.assertEqual((l.stage, l.claimed_by, l.error_count), (Stage.RAW, "", 0))

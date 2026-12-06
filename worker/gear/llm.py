@@ -51,7 +51,23 @@ class LLMResult:
 
 
 class LLMError(Exception):
-    pass
+    """The model answered but the answer was unusable — counts against the listing."""
+
+
+class LLMUnavailable(Exception):
+    """Provider-side problem (credits, quota, auth, outage) — NOT the listing's fault.
+    Services release claims without counting an error and back off."""
+
+
+_UNAVAILABLE_CODES = {401, 402, 403, 429, 500, 502, 503, 504}
+
+
+def _provider_error(e: Exception) -> bool:
+    code = getattr(e, "code", None) or getattr(e, "status_code", None)
+    if code in _UNAVAILABLE_CODES:
+        return True
+    msg = str(e).upper()
+    return any(s in msg for s in ("RESOURCE_EXHAUSTED", "PERMISSION_DENIED", "UNAVAILABLE", "API KEY"))
 
 
 def download_images(urls: Sequence[str], limit: int = 3, timeout: float = 10.0) -> List[bytes]:
@@ -94,7 +110,12 @@ class GeminiLLM:
             system_instruction=system or None,
         )
         start = time.perf_counter()
-        resp = self._client.models.generate_content(model=model, contents=contents, config=config)
+        try:
+            resp = self._client.models.generate_content(model=model, contents=contents, config=config)
+        except Exception as e:
+            if _provider_error(e):
+                raise LLMUnavailable(str(e)[:300]) from e
+            raise
         ms = int((time.perf_counter() - start) * 1000)
 
         parsed = getattr(resp, "parsed", None)
