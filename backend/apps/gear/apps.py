@@ -1,0 +1,7 @@
+from django.apps import AppConfig
+
+
+class GearConfig(AppConfig):
+    default_auto_field = "django.db.models.BigAutoField"
+    name = "apps.gear"
+    verbose_name = "FLIPPY v2 — Snow Gear"

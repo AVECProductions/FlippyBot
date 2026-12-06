@@ -26,6 +26,7 @@ import time
 import signal
 import logging
 import threading
+from logging.handlers import RotatingFileHandler
 from pathlib import Path
 
 # ─── Bootstrap ────────────────────────────────────────────────────────────────
@@ -65,7 +66,7 @@ logging.basicConfig(
     format="%(asctime)s [worker] %(levelname)s %(message)s",
     handlers=[
         logging.StreamHandler(),
-        logging.FileHandler(WORKER_DIR / "worker.log", encoding="utf-8"),
+        RotatingFileHandler(WORKER_DIR / "worker.log", maxBytes=10_000_000, backupCount=3, encoding="utf-8"),
     ],
 )
 logger = logging.getLogger("flippy_worker")

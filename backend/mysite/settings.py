@@ -70,6 +70,7 @@ INSTALLED_APPS = [
     'apps.shared',
     'apps.scanners',
     'apps.listings',
+    'apps.gear',
 
     # Third party apps
     'rest_framework',
