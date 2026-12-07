@@ -58,10 +58,10 @@ class PipelineSettings(models.Model):
     priority_threshold = models.PositiveSmallIntegerField(default=35)
     # Gemini models. Identify/value use llm_model; the high-volume prioritizer uses
     # triage_model. On overload/timeouts each call falls back through llm_fallback_models.
-    llm_model = models.CharField(max_length=60, default="gemini-3.5-flash")
+    llm_model = models.CharField(max_length=60, default="gemini-3.6-flash")
     triage_model = models.CharField(max_length=60, default="gemini-3.5-flash-lite")
     llm_fallback_models = models.CharField(
-        max_length=300, default="gemini-3.6-flash,gemini-3.5-flash-lite,gemini-3-flash-preview",
+        max_length=300, default="gemini-3.5-flash-lite,gemini-3-flash-preview",
         help_text="Comma-separated, tried in order when the primary model is overloaded",
     )
     # Pickup cost per round-trip mile (gas + time), used in profit math.

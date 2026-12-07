@@ -19,13 +19,13 @@ from typing import List, Optional, Sequence
 import httpx
 
 from .fit import best_fit, board_range, ski_range
+from .pricing import cost_usd
 from .models import GearListing, ListingChatMessage, PipelineSettings, RiderProfile
 
 log = logging.getLogger("flippy.chat")
 
 MAX_HISTORY = 20  # messages
 MAX_PHOTOS = 4
-PRICE_PER_M = (0.30, 2.50)  # flash-tier estimate, for cost tracking only
 IMAGE_UA = ("Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 "
             "(KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36")
 
@@ -208,10 +208,11 @@ def reply(listing: GearListing, user, message: str) -> ListingChatMessage:
             usage = getattr(resp, "usage_metadata", None)
             tin = getattr(usage, "prompt_token_count", 0) or 0
             tout = getattr(usage, "candidates_token_count", 0) or 0
-            cost = tin / 1e6 * PRICE_PER_M[0] + tout / 1e6 * PRICE_PER_M[1]
+            served = getattr(resp, "model_version", "") or model
+            cost = cost_usd(served, tin, tout)
             log.info(f"chat {model} {int((time.perf_counter() - start) * 1000)}ms {tin}+{tout} tok")
             return ListingChatMessage.objects.create(
-                listing=listing, user=user, role="assistant", content=text, model=model,
+                listing=listing, user=user, role="assistant", content=text, model=served,
                 sources=_sources(resp), tokens=tin + tout, cost_usd=Decimal(str(round(cost, 6))),
             )
     raise ChatUnavailable(f"All models failed: {str(last_err)[:300]}")

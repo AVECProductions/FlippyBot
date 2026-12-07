@@ -23,11 +23,6 @@ from pydantic import BaseModel
 
 log = logging.getLogger("flippy.llm")
 
-# Estimated $/1M tokens. Update if pricing changes; only used for cost reporting.
-PRICE_PER_M = {
-    "flash": (0.30, 2.50),
-    "pro": (1.25, 10.00),
-}
 IMAGE_UA = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36"
 
 
@@ -39,6 +34,7 @@ class LLMResult:
     tokens_out: int = 0
     duration_ms: int = 0
     images_sent: int = 0
+    served_model: str = ""  # what Google actually ran (aliases get re-routed)
 
     @property
     def tokens(self) -> int:
@@ -46,9 +42,8 @@ class LLMResult:
 
     @property
     def cost_usd(self) -> float:
-        tier = "pro" if "pro" in self.model.lower() else "flash"
-        pin, pout = PRICE_PER_M[tier]
-        return round(self.tokens_in / 1e6 * pin + self.tokens_out / 1e6 * pout, 6)
+        from apps.gear.pricing import cost_usd
+        return cost_usd(self.served_model or self.model, self.tokens_in, self.tokens_out)
 
 
 class LLMError(Exception):
@@ -182,4 +177,5 @@ class GeminiLLM:
             parsed=parsed, model=model, duration_ms=ms, images_sent=len(images),
             tokens_in=getattr(usage, "prompt_token_count", 0) or 0,
             tokens_out=getattr(usage, "candidates_token_count", 0) or 0,
+            served_model=getattr(resp, "model_version", "") or "",
         )

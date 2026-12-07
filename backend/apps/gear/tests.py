@@ -745,3 +745,14 @@ class BootShapeTests(TestCase):
         r = fit_for_profile(self._boot("Atomic", "Hawx Magna 120"), self.p)
         self.assertEqual(r["status"], "no")
         self.assertIn("swim", " ".join(r["reasons"]))
+
+
+class PricingTests(SimpleTestCase):
+    def test_prices_aliases_and_increase(self):
+        import datetime
+        from .pricing import cost_usd, price_for
+        dec, jan = datetime.date(2026, 12, 6), datetime.date(2027, 1, 2)
+        self.assertEqual(price_for("gemini-3.5-flash", dec), (0.75, 3.75))       # alias → 3.6-flash
+        self.assertEqual(price_for("gemini-3.6-flash", jan), (1.50, 7.50))
+        self.assertEqual(price_for("gemini-3.5-flash-lite", jan), (0.30, 2.50))
+        self.assertEqual(cost_usd("gemini-3.5-flash-lite", 1_000_000, 100_000, dec), 0.55)

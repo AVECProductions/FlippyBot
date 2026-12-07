@@ -130,7 +130,7 @@ def _save_identification(listing: GearListing, ident: Identification, res, servi
             fields=["catalog_item", "category", "size_cm", "boot_mondo", "size_text", "condition_grade",
                     "condition_notes", "includes", "id_confidence", "identification"],
             detail={"catalog_item": str(listing.catalog_item) if listing.catalog_item else None,
-                    "id_confidence": listing.id_confidence, "images": res.images_sent, "model": res.model},
+                    "id_confidence": listing.id_confidence, "images": res.images_sent, "model": res.served_model or res.model},
             tokens=res.tokens, cost_usd=res.cost_usd, duration_ms=res.duration_ms,
         )
 

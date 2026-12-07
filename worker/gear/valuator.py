@@ -87,7 +87,7 @@ def _save_valuation(listing, deal, val, res, service):
             listing, Stage.JUDGED, service,
             fields=["est_resale_value", "est_profit", "confidence", "deal_score", "valuation"],
             detail={"profit": deal.profit, "confidence": deal.confidence, "score": deal.deal_score,
-                    "source": deal.breakdown["resale_source"], "model": res.model if res else None},
+                    "source": deal.breakdown["resale_source"], "model": (res.served_model or res.model) if res else None},
             tokens=res.tokens if res else 0, cost_usd=res.cost_usd if res else 0,
             duration_ms=res.duration_ms if res else 0,
         )

@@ -71,7 +71,7 @@ def prioritize_batch(listings: List[GearListing], llm, settings: PipelineSetting
         to_stage = Stage.QUEUED if pr >= settings.priority_threshold and it.category != "other" else Stage.SKIPPED
         queue.advance(l, to_stage, service,
                       fields=["priority", "priority_reason", "category", "identification"],
-                      detail={"priority": pr, "category": it.category, "model": res.model},
+                      detail={"priority": pr, "category": it.category, "model": res.served_model or res.model},
                       tokens=per_item_tokens, cost_usd=per_item_cost,
                       duration_ms=res.duration_ms // len(to_llm))
         counts["queued" if to_stage == Stage.QUEUED else "skipped"] += 1
