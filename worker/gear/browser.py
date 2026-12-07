@@ -41,15 +41,31 @@ COLLECT_DETAIL_JS = r"""
   const h1 = document.querySelector('h1');
   out.title = h1 ? h1.innerText.trim() : '';
 
-  // Photos: carousel thumbnails first, else any large fbcdn image.
+  // Photos: ONLY this listing's images. FB labels them ("Product photo of …" alt,
+  // "View photo N" buttons). Everything inside a link to another /marketplace/item/
+  // is a related/suggested listing and must never be included.
+  const notOtherListing = i => !i.closest('a[href*="/marketplace/item/"]');
+  const fileId = src => (src.split('?')[0].split('/').pop() || src);
+  const seen = new Set();
   const imgs = [];
-  document.querySelectorAll('[aria-label^="Thumbnail"] img[src*="fbcdn.net"]').forEach(i => {
-    if (!imgs.includes(i.src)) imgs.push(i.src);
-  });
-  if (imgs.length === 0) {
+  const add = i => {
+    const id = fileId(i.src);
+    if (!seen.has(id)) { seen.add(id); imgs.push(i.src); }
+  };
+  const labelled = [...document.querySelectorAll(
+    'img[alt^="Product photo of"][src*="fbcdn.net"], [aria-label^="View photo"] img[src*="fbcdn.net"], [aria-label^="Thumbnail"] img[src*="fbcdn.net"]'
+  )].filter(notOtherListing);
+  // Main (big) image first, then the rest in carousel order.
+  const heroImg = [...document.querySelectorAll('img[src*="fbcdn.net"]')].filter(notOtherListing)
+    .find(i => (i.getBoundingClientRect().width || 0) > 300);
+  if (heroImg) add(heroImg);
+  labelled.forEach(add);
+  if (imgs.length <= 1 && labelled.length === 0) {
+    // Unlabelled layout: big images near the top that aren't other listings.
     document.querySelectorAll('img[src*="fbcdn.net"]').forEach(i => {
+      const r = i.getBoundingClientRect();
       const big = (i.naturalWidth || i.width) > 250;
-      if (big && !i.src.includes('emoji') && !imgs.includes(i.src)) imgs.push(i.src);
+      if (big && notOtherListing(i) && r.top + window.scrollY < 900 && !i.src.includes('emoji')) add(i);
     });
   }
   out.photos = imgs.slice(0, 12);
