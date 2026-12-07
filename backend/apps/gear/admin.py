@@ -4,7 +4,7 @@ from django.utils.html import format_html
 from .models import (
     AlertRule, CatalogItem, CompSnapshot, GearListing, MarketLocation,
     PipelineEvent, PipelineSettings, PriceObservation, SearchDefinition,
-    SearchTarget, ServiceHeartbeat, RiderProfile, ListingChatMessage,
+    SearchTarget, ServiceHeartbeat, RiderProfile, ListingChatMessage, TrackedItem,
 )
 
 
@@ -113,3 +113,10 @@ class RiderProfileAdmin(admin.ModelAdmin):
 class ListingChatMessageAdmin(admin.ModelAdmin):
     list_display = ["listing", "user", "role", "created_at", "model", "tokens"]
     raw_id_fields = ["listing"]
+
+
+@admin.register(TrackedItem)
+class TrackedItemAdmin(admin.ModelAdmin):
+    list_display = ["name", "category", "brand", "keywords", "exclude_keywords", "active", "sort"]
+    list_filter = ["category", "active"]
+    list_editable = ["active", "sort"]

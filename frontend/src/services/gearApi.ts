@@ -182,3 +182,62 @@ export interface PipelineData {
 
 export const fetchPipeline = async (stage: PipelineStage = 'queued', limit = 50): Promise<PipelineData> =>
   (await apiClient.get('/gear/pipeline/', { params: { stage, limit } })).data
+
+// ── Tracked items ─────────────────────────────────────────────────────────────
+export interface PriceStats { n: number; median: number; min: number; max: number }
+
+export interface TrackedItem {
+  id: number
+  name: string
+  category: GearCategory
+  brand: string
+  keywords: string[]
+  exclude_keywords: string[]
+  msrp: string | null
+  notes: string
+  active: boolean
+  sort: number
+}
+
+export interface TrackedRow extends TrackedItem {
+  photo: string | null
+  listings: number
+  live: number
+  item_only: PriceStats | null
+  with_extras: PriceStats | null
+  last_seen: string | null
+  variants: number
+}
+
+export interface TrackedSuggestion {
+  catalog_id: number; category: GearCategory; brand: string; model: string; label: string; listings: number
+}
+
+export interface TrackedListing {
+  id: number; url: string; title: string; catalog_id: number | null; variant: string
+  asking_price: string | null; original_price: string | null; size: string
+  condition_grade: string; condition_notes: string
+  includes: { bindings?: boolean; bindings_model?: string; boots?: boolean; poles?: boolean; other?: string }
+  bundle: boolean; category: string; photo: string | null; city_text: string; distance_mi: number | null
+  first_seen_at: string; posted_at: string | null; is_live: boolean
+  est_resale_value: string | null; est_profit: string | null; confidence: number | null; id_confidence: number | null
+  price_drops: number
+}
+
+export interface TrackedDetail {
+  item: TrackedItem
+  summary: { listings: number; live: number; item_only: PriceStats | null; with_extras: PriceStats | null; last_seen: string | null }
+  variants: ({ catalog_id: number; label: string; model: string; year_min: number | null; year_max: number | null; msrp: string | null }
+    & { listings: number; item_only: PriceStats | null; with_extras: PriceStats | null })[]
+  listings: TrackedListing[]
+}
+
+export const fetchTracked = async (): Promise<{ items: TrackedRow[]; suggestions: TrackedSuggestion[] }> =>
+  (await apiClient.get('/gear/tracked/')).data
+export const fetchTrackedDetail = async (id: number): Promise<TrackedDetail> =>
+  (await apiClient.get(`/gear/tracked/${id}/`)).data
+export const createTracked = async (item: Partial<TrackedItem>): Promise<TrackedRow> =>
+  (await apiClient.post('/gear/tracked/', item)).data
+export const updateTracked = async (id: number, patch: Partial<TrackedItem>): Promise<TrackedDetail> =>
+  (await apiClient.patch(`/gear/tracked/${id}/`, patch)).data
+export const deleteTracked = async (id: number) => apiClient.delete(`/gear/tracked/${id}/`)

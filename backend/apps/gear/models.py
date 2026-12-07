@@ -425,3 +425,32 @@ class ListingChatMessage(models.Model):
     class Meta:
         ordering = ["created_at", "id"]
         indexes = [models.Index(fields=["listing", "user", "created_at"])]
+
+
+# ─── Tracked items (the products we build price history around) ───────────────
+
+class TrackedItem(models.Model):
+    """
+    A product family we deliberately track, e.g. "Nordica Enforcer 100".
+    Membership is computed: every CatalogItem whose brand matches and whose model
+    contains one of `keywords` (and none of `exclude_keywords`) belongs to it, so
+    name variants, model years and duplicate catalog rows all roll up here.
+    """
+    name = models.CharField(max_length=120)
+    category = models.CharField(max_length=20, choices=Category.choices)
+    brand = models.CharField(max_length=80)
+    keywords = models.JSONField(default=list, blank=True,
+                                help_text='Model name fragments, any of which match, e.g. ["enforcer 100"]')
+    exclude_keywords = models.JSONField(default=list, blank=True, help_text='e.g. ["free", "w"]')
+    msrp = models.DecimalField(max_digits=8, decimal_places=2, null=True, blank=True)
+    notes = models.TextField(blank=True, default="")
+    active = models.BooleanField(default=True)
+    sort = models.PositiveSmallIntegerField(default=100)
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        ordering = ["category", "sort", "brand", "name"]
+        unique_together = [("category", "name")]
+
+    def __str__(self):
+        return self.name

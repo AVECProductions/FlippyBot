@@ -11,7 +11,7 @@ from rest_framework.permissions import IsAuthenticated
 from rest_framework.response import Response
 
 from .fit import best_fit
-from .models import (CatalogItem, GearListing, ListingChatMessage, PipelineEvent, RiderProfile, SearchTarget,
+from .models import (CatalogItem, GearListing, ListingChatMessage, PipelineEvent, RiderProfile, SearchTarget, TrackedItem,
                      ServiceHeartbeat, Stage)
 
 HEARTBEAT_STALE = timedelta(seconds=45)
@@ -368,3 +368,79 @@ def pipeline(request):
         "errors_24h": PipelineEvent.objects.filter(created_at__gte=day_ago, event="error").count(),
         "stage": stage, "items": items, "upcoming_searches": upcoming, "events": events,
     })
+
+
+# ─── Tracked items ────────────────────────────────────────────────────────────
+
+class TrackedItemSerializer(serializers.ModelSerializer):
+    class Meta:
+        model = TrackedItem
+        fields = ["id", "name", "category", "brand", "keywords", "exclude_keywords", "msrp", "notes", "active", "sort"]
+
+    def validate(self, attrs):
+        for f in ("keywords", "exclude_keywords"):
+            if f in attrs:
+                v = attrs[f]
+                if not isinstance(v, list):
+                    raise serializers.ValidationError({f: "must be a list"})
+                attrs[f] = [str(x).strip()[:60] for x in v if str(x).strip()][:20]
+        return attrs
+
+
+def _tracked_row(r):
+    i = r["item"]
+    return {**TrackedItemSerializer(i).data, "photo": r["photo"], "listings": r["listings"], "live": r["live"],
+            "item_only": r["item_only"], "with_extras": r["with_extras"], "last_seen": r["last_seen"],
+            "variants": len(r["catalog_ids"])}
+
+
+@api_view(["GET", "POST"])
+@permission_classes([IsAuthenticated])
+def tracked_items(request):
+    from .tracking import tracked_overview, untracked_suggestions
+    if request.method == "POST":
+        ser = TrackedItemSerializer(data=request.data)
+        ser.is_valid(raise_exception=True)
+        item = ser.save()
+        return Response(_tracked_row(tracked_overview([item])[0]), status=status.HTTP_201_CREATED)
+    items = list(TrackedItem.objects.filter(active=True))
+    return Response({
+        "items": [_tracked_row(r) for r in tracked_overview(items)],
+        "suggestions": untracked_suggestions(items),
+    })
+
+
+@api_view(["GET", "PATCH", "DELETE"])
+@permission_classes([IsAuthenticated])
+def tracked_item_detail(request, pk):
+    from .tracking import catalog_ids_by_item, is_bundle, listings_for, summarize
+    item = get_object_or_404(TrackedItem, pk=pk)
+    if request.method == "DELETE":
+        item.delete()
+        return Response(status=status.HTTP_204_NO_CONTENT)
+    if request.method == "PATCH":
+        ser = TrackedItemSerializer(item, data=request.data, partial=True)
+        ser.is_valid(raise_exception=True)
+        item = ser.save()
+
+    cids = catalog_ids_by_item([item])[item.id]
+    listings = list(listings_for(cids))
+    variants = []
+    for c in CatalogItem.objects.filter(id__in=cids).order_by("model", "year_min"):
+        ls = [l for l in listings if l.catalog_item_id == c.id]
+        variants.append({"catalog_id": c.id, "label": str(c), "model": c.model, "year_min": c.year_min,
+                         "year_max": c.year_max, "msrp": c.msrp, **summarize(ls)})
+    rows = [{
+        "id": l.id, "url": l.url, "title": l.title, "catalog_id": l.catalog_item_id,
+        "variant": str(l.catalog_item) if l.catalog_item_id else "", "asking_price": l.asking_price,
+        "original_price": l.original_price, "size": (f"{l.size_cm}cm" if l.size_cm else
+                                                     (f"mondo {l.boot_mondo:g}" if l.boot_mondo else l.size_text)),
+        "condition_grade": l.condition_grade, "condition_notes": (l.condition_notes or "")[:200],
+        "includes": l.includes or {}, "bundle": is_bundle(l), "category": l.category,
+        "photo": (l.photos or [None])[0] or l.thumb_url, "city_text": l.city_text, "distance_mi": l.distance_mi,
+        "first_seen_at": l.first_seen_at, "posted_at": l.posted_at, "is_live": l.is_live,
+        "est_resale_value": l.est_resale_value, "est_profit": l.est_profit, "confidence": l.confidence,
+        "id_confidence": l.id_confidence, "price_drops": max(0, l.price_history.count() - 1),
+    } for l in listings]
+    return Response({"item": TrackedItemSerializer(item).data, "summary": summarize(listings),
+                     "variants": variants, "listings": rows})

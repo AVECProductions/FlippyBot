@@ -775,3 +775,51 @@ class PipelineApiTests(TestCase):
         self.assertEqual(st["queued"]["service"], "enricher")
         self.assertEqual(r.data["backlog"], 2)
         self.assertEqual(c.get("/api/gear/pipeline/?stage=skipped").data["items"][0]["title"], "Kids sled")
+
+
+class TrackingTests(TestCase):
+    def setUp(self):
+        from .models import CatalogItem, TrackedItem
+        mk = lambda cat, b, m: CatalogItem.objects.create(category=cat, brand=b, model=m)
+        self.r10 = mk("ski", "Blizzard", "Rustler 10")
+        self.r105 = mk("ski", "Blizzard", "Rustler 105")
+        self.r10w = mk("ski", "Blizzard", "Rustler 10 Jr")
+        self.bc = mk("ski", "Black Crow", "Atris")
+        self.sm = mk("ski_boot", "Nordica", "Speed Machine 3 120")
+        self.t_r10 = TrackedItem.objects.create(name="Blizzard Rustler 10", category="ski", brand="Blizzard", keywords=["rustler 10"])
+        self.t_atris = TrackedItem.objects.create(name="Black Crows Atris", category="ski", brand="Black Crows", keywords=["atris"])
+        self.t_sm = TrackedItem.objects.create(name="Nordica Speedmachine", category="ski_boot", brand="Nordica", keywords=["speedmachine"])
+
+    def test_matching(self):
+        from .tracking import catalog_ids_by_item
+        ids = catalog_ids_by_item([self.t_r10, self.t_atris, self.t_sm])
+        self.assertEqual(ids[self.t_r10.id], [self.r10.id])          # not 105, not Jr
+        self.assertEqual(ids[self.t_atris.id], [self.bc.id])         # brand plural tolerant
+        self.assertEqual(ids[self.t_sm.id], [self.sm.id])            # spacing tolerant
+
+    def test_api_overview_and_detail(self):
+        from django.contrib.auth.models import User
+        from rest_framework.test import APIClient
+        c = APIClient()
+        c.force_authenticate(User.objects.create_user("tr"))
+        mk = lambda fid, price, **kw: GearListing.objects.create(
+            fb_item_id=fid, url="https://x", title="Rustler 10", stage=Stage.JUDGED, catalog_item=self.r10,
+            category="ski", asking_price=Decimal(price), **kw)
+        mk("a", 300)
+        mk("b", 400)
+        mk("c", 500, includes={"bindings": True})
+        GearListing.objects.create(fb_item_id="e", url="https://x", title="x", stage=Stage.QUEUED, catalog_item=self.r10)
+        d = c.get("/api/gear/tracked/").data
+        row = next(r for r in d["items"] if r["name"] == "Blizzard Rustler 10")
+        self.assertEqual(row["listings"], 3)                                  # queued one excluded
+        self.assertEqual(row["item_only"]["median"], 350)
+        self.assertEqual(row["with_extras"]["n"], 1)
+        det = c.get(f"/api/gear/tracked/{self.t_r10.id}/").data
+        self.assertEqual(len(det["listings"]), 3)
+        self.assertEqual(det["variants"][0]["label"], "Blizzard Rustler 10")
+        self.assertTrue(any(l["bundle"] for l in det["listings"]))
+        r = c.patch(f"/api/gear/tracked/{self.t_r10.id}/", {"keywords": ["rustler 10", "rustler 105"]}, format="json")
+        self.assertEqual(len(r.data["variants"]), 2)
+        r = c.post("/api/gear/tracked/", {"name": "Volkl Mantra", "category": "ski", "brand": "Volkl",
+                                          "keywords": ["mantra"]}, format="json")
+        self.assertEqual(r.status_code, 201)

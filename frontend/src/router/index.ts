@@ -10,6 +10,8 @@ import HistoryView from '../views/HistoryView.vue'
 import DealsView from '../views/DealsView.vue'
 import ProfileView from '../views/ProfileView.vue'
 import PipelineView from '../views/PipelineView.vue'
+import TrackedView from '../views/TrackedView.vue'
+import TrackedDetailView from '../views/TrackedDetailView.vue'
 
 const routes = [
   {
@@ -20,6 +22,18 @@ const routes = [
     path: '/deals',
     name: 'deals',
     component: DealsView,
+    meta: { requiresAuth: true }
+  },
+  {
+    path: '/tracked',
+    name: 'tracked',
+    component: TrackedView,
+    meta: { requiresAuth: true }
+  },
+  {
+    path: '/tracked/:id',
+    name: 'tracked-detail',
+    component: TrackedDetailView,
     meta: { requiresAuth: true }
   },
   {
