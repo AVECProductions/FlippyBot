@@ -571,3 +571,136 @@ class AlertTests(TestCase):
         self.assertFalse(maybe_alert(l, sender=Boom()))
         l.refresh_from_db()
         self.assertIsNone(l.alerted_at)  # will retry on next valuation
+
+
+class FitTests(TestCase):
+    def setUp(self):
+        from django.contrib.auth.models import User
+        from .models import CatalogItem, RiderProfile
+        self.user = User.objects.create_user("rider", password="p")
+        self.p = RiderProfile.objects.create(user=self.user, name="Me", height_cm=180, weight_kg=77,
+                                             boot_mondo=Decimal("27.5"), ability="advanced",
+                                             wants=["ski", "ski_boot"], wishlist=["Bent Chetler"],
+                                             gear_gender="mens")
+        self.ci = CatalogItem.objects.create(category="ski", brand="Atomic", model="Bent 100")
+        self.n = 0
+
+    def _l(self, **kw):
+        self.n += 1
+        d = dict(fb_item_id=f"f{self.n}", url="https://x", title="skis", stage=Stage.JUDGED,
+                 asking_price=Decimal(200), est_profit=Decimal(20), confidence=80, category="ski",
+                 identification={"identify": {"gender": "mens"}})
+        d.update(kw)
+        return GearListing.objects.create(**d)
+
+    def test_ski_ranges(self):
+        from .fit import fit_for_profile, ski_range
+        self.assertEqual(ski_range(self.p), (170, 183))
+        self.assertEqual(fit_for_profile(self._l(size_cm=177), self.p)["status"], "fit")
+        self.assertEqual(fit_for_profile(self._l(size_cm=187), self.p)["status"], "close")
+        self.assertEqual(fit_for_profile(self._l(size_cm=150), self.p)["status"], "no")
+        self.assertEqual(fit_for_profile(self._l(size_cm=None), self.p)["status"], "unknown")
+
+    def test_boots_by_shell(self):
+        from .fit import fit_for_profile
+        self.assertEqual(fit_for_profile(self._l(category="ski_boot", boot_mondo=Decimal("27.0")), self.p)["status"], "fit")
+        self.assertEqual(fit_for_profile(self._l(category="ski_boot", boot_mondo=Decimal("28.5")), self.p)["status"], "close")
+        self.assertEqual(fit_for_profile(self._l(category="ski_boot", boot_mondo=Decimal("25.5")), self.p)["status"], "no")
+
+    def test_unwanted_category_kids_gender_budget_wishlist(self):
+        from .fit import fit_for_profile
+        self.assertIsNone(fit_for_profile(self._l(category="snowboard", size_cm=158), self.p))
+        self.assertEqual(fit_for_profile(self._l(size_cm=177, identification={"identify": {"gender": "kids"}}), self.p)["status"], "no")
+        r = fit_for_profile(self._l(size_cm=177, identification={"identify": {"gender": "womens"}}), self.p)
+        self.assertEqual(r["status"], "close")
+        self.p.max_budget = Decimal(150)
+        self.assertTrue(fit_for_profile(self._l(size_cm=177), self.p)["over_budget"])
+        r = fit_for_profile(self._l(category="snowboard", title="Atomic Bent Chetler 100"), self.p)
+        self.assertEqual(r["wishlist_hits"], ["Bent Chetler"])
+
+    def test_board_range(self):
+        from .fit import board_range
+        self.p.ability = "intermediate"
+        self.assertEqual(board_range(self.p), (151, 162))
+
+    def test_fit_alert_lower_threshold(self):
+        from gear.alerts import maybe_alert
+
+        class Sender:
+            configured = True
+            sent = []
+
+            def send(self, msg):
+                self.sent.append(msg)
+        s = Sender()
+        # +$20 wouldn't hit a $150 rule, but it fits → alert
+        l = self._l(size_cm=177, url="https://www.facebook.com/marketplace/item/9/")
+        self.assertTrue(maybe_alert(l, sender=s, rules=[]))
+        self.assertTrue(s.sent[0]["title"].startswith("Fits Me! +$20"))
+        self.assertFalse(maybe_alert(self._l(size_cm=150), sender=s, rules=[]))            # doesn't fit
+        self.assertFalse(maybe_alert(self._l(size_cm=177, est_profit=Decimal(-40)), sender=s, rules=[]))  # below floor
+        self.p.alert_on_fit = False
+        self.p.save()
+        self.assertFalse(maybe_alert(self._l(size_cm=177), sender=s, rules=[]))
+
+
+class ProfileAndChatApiTests(TestCase):
+    def setUp(self):
+        from django.contrib.auth.models import User
+        from rest_framework.test import APIClient
+        self.user = User.objects.create_user("u2", password="p")
+        self.client = APIClient()
+        self.client.force_authenticate(self.user)
+        self.listing = GearListing.objects.create(
+            fb_item_id="c1", url="https://x", title="Salomon QST 106 181", stage=Stage.JUDGED,
+            asking_price=Decimal(250), est_profit=Decimal(40), confidence=80, category="ski", size_cm=181,
+            deal_score=10)
+
+    def test_profile_crud_and_fit_on_deals(self):
+        r = self.client.post("/api/gear/profiles/", {"name": "Me", "height_cm": 183, "ability": "advanced",
+                                                     "wants": ["ski"], "styles": ["powder"]}, format="json")
+        self.assertEqual(r.status_code, 201, r.data)
+        pid = r.data["id"]
+        self.assertEqual(r.data["ski_range"], [173, 191])
+        deals = self.client.get("/api/gear/deals/").data
+        self.assertEqual(deals[0]["fit"]["status"], "fit")
+        self.assertEqual(len(self.client.get("/api/gear/deals/?fits=fit").data), 1)
+        self.client.patch(f"/api/gear/profiles/{pid}/", {"height_cm": 160}, format="json")
+        self.assertEqual(len(self.client.get("/api/gear/deals/?fits=fit").data), 0)
+        bad = self.client.post("/api/gear/profiles/", {"wants": ["kayak"]}, format="json")
+        self.assertEqual(bad.status_code, 400)
+        self.assertEqual(self.client.delete(f"/api/gear/profiles/{pid}/").status_code, 204)
+
+    def test_profiles_are_per_user(self):
+        from django.contrib.auth.models import User
+        from .models import RiderProfile
+        other = RiderProfile.objects.create(user=User.objects.create_user("x"), name="Other")
+        self.assertEqual(self.client.get(f"/api/gear/profiles/{other.id}/").status_code, 404)
+        self.assertEqual(self.client.get("/api/gear/profiles/").data, [])
+
+    def test_chat_roundtrip(self):
+        from unittest import mock
+        from .models import ListingChatMessage
+
+        def fake_reply(listing, user, message):
+            ListingChatMessage.objects.create(listing=listing, user=user, role="user", content=message)
+            return ListingChatMessage.objects.create(listing=listing, user=user, role="assistant",
+                                                     content="It's a 106mm waist freeride ski.")
+        with mock.patch("apps.gear.chat.reply", side_effect=fake_reply):
+            r = self.client.post(f"/api/gear/listings/{self.listing.id}/chat/", {"message": "waist width?"}, format="json")
+        self.assertEqual(r.status_code, 201)
+        self.assertIn("106mm", r.data["content"])
+        hist = self.client.get(f"/api/gear/listings/{self.listing.id}/chat/").data
+        self.assertEqual([m["role"] for m in hist], ["user", "assistant"])
+        self.assertEqual(self.client.post(f"/api/gear/listings/{self.listing.id}/chat/", {"message": " "}, format="json").status_code, 400)
+        self.client.delete(f"/api/gear/listings/{self.listing.id}/chat/")
+        self.assertEqual(self.client.get(f"/api/gear/listings/{self.listing.id}/chat/").data, [])
+
+    def test_dossier_includes_profile_and_fit(self):
+        from .chat import dossier
+        from .models import RiderProfile
+        p = RiderProfile.objects.create(user=self.user, name="Me", height_cm=183, ability="advanced", notes="mostly tree skiing")
+        d = dossier(self.listing, [p])
+        self.assertIn("Salomon QST 106 181", d)
+        self.assertIn("mostly tree skiing", d)
+        self.assertIn("Automatic fit check: FIT", d)

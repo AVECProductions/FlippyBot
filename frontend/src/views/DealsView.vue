@@ -46,6 +46,16 @@
         <option value="newest">Newest</option>
       </select>
 
+      <select v-model="filters.fits" class="bg-[#2C2C2E] border border-gray-700 rounded px-2 py-1.5 text-sm">
+        <option value="">Any size</option>
+        <option value="fit">Fits me</option>
+        <option value="close">Fits me (incl. close)</option>
+      </select>
+
+      <router-link v-if="noProfile" to="/profile" class="text-sm text-blue-400 hover:text-blue-300">
+        + Add your sizes to see what fits you
+      </router-link>
+
       <select v-model="filters.show" class="bg-[#2C2C2E] border border-gray-700 rounded px-2 py-1.5 text-sm">
         <option value="active">Active</option>
         <option value="contacted">Contacted</option>
@@ -79,6 +89,11 @@
             {{ fmtProfit(d.est_profit) }}
           </span>
           <span v-if="isHot(d)" class="absolute top-2 right-2 px-2 py-0.5 rounded text-xs font-semibold bg-orange-500 text-white">HOT</span>
+          <span v-if="d.fit && (d.fit.status === 'fit' || d.fit.status === 'close')"
+                class="absolute bottom-2 left-2 px-2 py-0.5 rounded text-xs font-semibold"
+                :class="fitBadgeClass(d.fit)" :title="d.fit.reasons.join(' · ')">
+            {{ fitLabel(d.fit) }}
+          </span>
           <span v-if="d.user_action" class="absolute bottom-2 right-2 px-2 py-0.5 rounded text-xs bg-gray-900/80 text-gray-200 capitalize">{{ d.user_action }}</span>
         </div>
         <div class="p-3 flex flex-col gap-1.5 flex-grow">
@@ -151,6 +166,19 @@
                     class="px-3 py-1.5 rounded text-sm border border-gray-700 text-gray-400 hover:border-gray-500">Clear</button>
           </div>
 
+          <!-- Fit -->
+          <div v-if="selected.fit" class="rounded p-3 text-sm border" :class="fitPanelClass(selected.fit)">
+            <div class="text-xs uppercase tracking-wide mb-1 opacity-80">
+              {{ fitLabel(selected.fit) }}<span v-if="selected.fit.range" class="normal-case"> · your range {{ selected.fit.range }}</span>
+            </div>
+            <ul class="space-y-0.5">
+              <li v-for="(r, i) in selected.fit.reasons" :key="i">{{ r }}</li>
+            </ul>
+          </div>
+
+          <!-- Chat -->
+          <ListingChat :listing="selected" />
+
           <!-- AI reasoning -->
           <div v-if="selected.reasoning" class="bg-[#2C2C2E] rounded p-3 text-sm text-gray-200">
             <div class="text-xs uppercase tracking-wide text-gray-500 mb-1">Why</div>
@@ -215,9 +243,10 @@
 
 <script setup lang="ts">
 import { computed, onMounted, onUnmounted, reactive, ref, watch } from 'vue'
+import ListingChat from '@/components/features/deals/ListingChat.vue'
 import {
-  fetchDealDetail, fetchDeals, fetchGearStats, setDealAction,
-  type Deal, type DealDetail, type DealFilters, type GearStats, type UserAction,
+  fetchDealDetail, fetchProfiles, fetchDeals, fetchGearStats, setDealAction,
+  type Deal, type DealDetail, type DealFilters, type FitResult, type GearStats, type UserAction,
 } from '@/services/gearApi'
 
 const REFRESH_MS = 60_000
@@ -233,7 +262,8 @@ const now = ref(Date.now())
 const selected = ref<Deal | null>(null)
 const detail = ref<DealDetail | null>(null)
 
-const filters = reactive<DealFilters>({ category: '', min_profit: 0, sort: 'score', show: 'active' })
+const filters = reactive<DealFilters>({ category: '', min_profit: 0, sort: 'score', show: 'active', fits: '' })
+const noProfile = ref(false)
 
 const categories = [
   { value: '' as const, label: 'All' },
@@ -291,6 +321,19 @@ const fmtProfit = (v: string | null) => {
   const n = Math.round(Number(v))
   return `${n >= 0 ? '+' : '−'}$${Math.abs(n).toLocaleString()}`
 }
+const fitLabel = (f: FitResult) => {
+  const who = f.profile === 'Me' ? 'you' : f.profile
+  const base = { fit: `Fits ${who}`, close: `Close fit for ${who}`, no: `Doesn't fit ${who}`, unknown: `Size unknown for ${who}` }[f.status]
+  return f.wishlist_hits.length ? `★ ${base}` : base
+}
+const fitBadgeClass = (f: FitResult) =>
+  f.status === 'fit' ? 'bg-emerald-500 text-white' : 'bg-yellow-600/90 text-white'
+const fitPanelClass = (f: FitResult) => ({
+  fit: 'bg-emerald-900/30 border-emerald-700/60 text-emerald-100',
+  close: 'bg-yellow-900/20 border-yellow-700/50 text-yellow-100',
+  no: 'bg-[#2C2C2E] border-gray-800 text-gray-300',
+  unknown: 'bg-[#2C2C2E] border-gray-800 text-gray-300',
+}[f.status])
 const isHot = (d: Deal) => Number(d.est_profit) >= HOT_PROFIT && (d.confidence || 0) >= HOT_CONFIDENCE
 const profitClass = (d: Deal) => {
   const p = Number(d.est_profit)
@@ -333,6 +376,7 @@ let clockTimer: number | undefined
 watch(filters, load, { deep: true })
 onMounted(() => {
   load()
+  fetchProfiles().then(p => (noProfile.value = !p.some(x => x.is_active))).catch(() => {})
   refreshTimer = window.setInterval(load, REFRESH_MS)
   clockTimer = window.setInterval(() => (now.value = Date.now()), 30_000)
 })

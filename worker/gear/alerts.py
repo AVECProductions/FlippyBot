@@ -5,8 +5,9 @@ Config (worker/.env):
     NTFY_TOPIC=flippy-<long random>     # acts as the password; keep it secret
     NTFY_SERVER=https://ntfy.sh         # optional (self-hosted server)
 
-A listing alerts once when it first matches an enabled AlertRule, and again only
-if its estimated profit later rises by REALERT_PROFIT_GAIN (e.g. after a price drop).
+A listing alerts once when it first matches an enabled AlertRule OR fits an active
+RiderProfile (with alert_on_fit) at that profile's profit floor, and again only if
+its estimated profit later rises by REALERT_PROFIT_GAIN (e.g. after a price drop).
 """
 from __future__ import annotations
 
@@ -18,7 +19,8 @@ from typing import Callable, List, Optional
 import httpx
 from django.utils import timezone
 
-from apps.gear.models import AlertRule, GearListing, PipelineEvent
+from apps.gear.fit import is_alertable_fit
+from apps.gear.models import AlertRule, GearListing, PipelineEvent, RiderProfile
 
 from .db import retry_on_locked
 
@@ -60,10 +62,24 @@ def _money(v) -> str:
     return "?" if v is None else f"${Decimal(v):,.0f}"
 
 
-def build_message(listing: GearListing, realert: bool = False) -> dict:
+def matching_fits(listing: GearListing, profiles: List[RiderProfile]) -> List[dict]:
+    if not listing.is_live or listing.user_action in ("dismissed", "passed", "bought"):
+        return []
+    return [f for f in (is_alertable_fit(listing, p) for p in profiles) if f]
+
+
+def _signed(v) -> str:
+    if v is None:
+        return "?"
+    v = Decimal(v)
+    return f"{'+' if v >= 0 else '−'}${abs(v):,.0f}"
+
+
+def build_message(listing: GearListing, realert: bool = False, fit: Optional[dict] = None) -> dict:
     product = str(listing.catalog_item) if listing.catalog_item_id else listing.title
     size = f"{listing.size_cm}cm" if listing.size_cm else (f"mondo {listing.boot_mondo:g}" if listing.boot_mondo else "")
-    title = f"{'Price drop! ' if realert else ''}+{_money(listing.est_profit)} · {product} {size}".strip()
+    prefix = ("Price drop! " if realert else "") + (f"Fits {fit['profile']}! " if fit else "")
+    title = f"{prefix}{_signed(listing.est_profit)} · {product} {size}".strip()
 
     reasoning = ((listing.valuation or {}).get("llm") or {}).get("reasoning", "")
     where = listing.city_text or "?"
@@ -73,6 +89,8 @@ def build_message(listing: GearListing, realert: bool = False) -> dict:
         f"{_money(listing.asking_price)} asking → ~{_money(listing.est_resale_value)} resale",
         f"{listing.confidence}% conf · cond {listing.condition_grade or '?'} · {where}",
     ]
+    if fit:
+        lines.append("✓ " + "; ".join(fit["reasons"][:2]))
     if reasoning:
         lines.append(reasoning[:280])
 
@@ -82,7 +100,7 @@ def build_message(listing: GearListing, realert: bool = False) -> dict:
         "message": "\n".join(lines),
         "click": listing.url,
         "priority": 5 if (listing.est_profit or 0) >= URGENT_PROFIT else 4,
-        "tags": [CATEGORY_TAGS.get(listing.category, "moneybag"), "moneybag"],
+        "tags": [CATEGORY_TAGS.get(listing.category, "moneybag"), "dart" if fit else "moneybag"],
         "actions": [{"action": "view", "label": "Open listing", "url": listing.url, "clear": True}],
     }
     if photo:
@@ -107,7 +125,8 @@ class NtfySender:
 
 
 def maybe_alert(listing: GearListing, sender: Optional[NtfySender] = None,
-                rules: Optional[List[AlertRule]] = None) -> bool:
+                rules: Optional[List[AlertRule]] = None,
+                profiles: Optional[List[RiderProfile]] = None) -> bool:
     """Send an alert for this (just-judged) listing if it qualifies. Never raises."""
     try:
         sender = sender or NtfySender()
@@ -115,13 +134,16 @@ def maybe_alert(listing: GearListing, sender: Optional[NtfySender] = None,
             return False
         rules = rules if rules is not None else list(AlertRule.objects.filter(enabled=True))
         matched = [r for r in matching_rules(listing, rules) if "ntfy" in (r.channels or [])]
-        if not matched or not should_alert(listing):
+        if profiles is None:
+            profiles = list(RiderProfile.objects.filter(is_active=True, alert_on_fit=True))
+        fits = matching_fits(listing, profiles)
+        if not (matched or fits) or not should_alert(listing):
             return False
 
         realert = listing.alerted_at is not None
-        msg = build_message(listing, realert=realert)
+        msg = build_message(listing, realert=realert, fit=fits[0] if fits else None)
         sender.send(msg)
-        _record_alert(listing, msg, [r.name for r in matched])
+        _record_alert(listing, msg, [r.name for r in matched] + [f"fit:{f['profile']}" for f in fits])
         log.info(f"ALERT sent: {msg['title']}")
         return True
     except Exception as e:

@@ -192,6 +192,7 @@ const isProfileOpen = ref(false)
 
 const navLinks = [
   { to: '/deals', label: 'Deals' },
+  { to: '/profile', label: 'My Profile' },
   { to: '/agents', label: 'Agents' },
   { to: '/listings', label: 'Listings' },
   { to: '/history', label: 'History' },

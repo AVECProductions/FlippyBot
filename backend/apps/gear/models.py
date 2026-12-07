@@ -11,6 +11,7 @@ Postgres is the queue. Each worker service claims rows in its input stage
 """
 import datetime
 
+from django.conf import settings
 from django.db import models
 from django.utils import timezone
 
@@ -345,3 +346,78 @@ class AlertRule(models.Model):
 
     def __str__(self):
         return self.name
+
+
+# ─── Rider profiles & listing chat ────────────────────────────────────────────
+
+class RiderProfile(models.Model):
+    """Who the gear is for. Used to flag listings that fit and to personalize chat."""
+
+    class Ability(models.TextChoices):
+        BEGINNER = "beginner", "Beginner"
+        INTERMEDIATE = "intermediate", "Intermediate"
+        ADVANCED = "advanced", "Advanced"
+        EXPERT = "expert", "Expert"
+
+    class GearGender(models.TextChoices):
+        ANY = "any", "Any"
+        MENS = "mens", "Men's / unisex"
+        WOMENS = "womens", "Women's / unisex"
+
+    user = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.CASCADE, related_name="rider_profiles")
+    name = models.CharField(max_length=80, default="Me")
+    is_active = models.BooleanField(default=True, help_text="Inactive profiles are ignored for fit + alerts")
+
+    height_cm = models.PositiveSmallIntegerField(null=True, blank=True)
+    weight_kg = models.PositiveSmallIntegerField(null=True, blank=True)
+    boot_mondo = models.DecimalField(max_digits=4, decimal_places=1, null=True, blank=True)
+    boot_last_mm = models.PositiveSmallIntegerField(null=True, blank=True, help_text="Preferred boot last width")
+    ability = models.CharField(max_length=20, choices=Ability.choices, default=Ability.INTERMEDIATE)
+    gear_gender = models.CharField(max_length=10, choices=GearGender.choices, default=GearGender.ANY)
+    styles = models.JSONField(default=list, blank=True, help_text='e.g. ["all-mountain","powder","touring","park"]')
+    wants = models.JSONField(default=list, blank=True, help_text='Categories wanted: ["ski","ski_boot","snowboard"]')
+
+    # Optional overrides of the computed size ranges
+    ski_length_min = models.PositiveSmallIntegerField(null=True, blank=True)
+    ski_length_max = models.PositiveSmallIntegerField(null=True, blank=True)
+    board_length_min = models.PositiveSmallIntegerField(null=True, blank=True)
+    board_length_max = models.PositiveSmallIntegerField(null=True, blank=True)
+
+    max_budget = models.DecimalField(max_digits=8, decimal_places=2, null=True, blank=True)
+    wishlist = models.JSONField(default=list, blank=True,
+                                help_text='Keywords to watch for, e.g. ["Shift binding","Bent Chetler","Hoji"]')
+    notes = models.TextField(blank=True, default="", help_text="Anything else you're looking for (fed to chat)")
+
+    alert_on_fit = models.BooleanField(default=True, help_text="Push alert when a good deal fits this profile")
+    alert_min_profit = models.DecimalField(
+        max_digits=8, decimal_places=2, default=0,
+        help_text="Fit alerts fire at this profit or better (0 = priced at or below resale value)")
+
+    created_at = models.DateTimeField(auto_now_add=True)
+    updated_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        ordering = ["id"]
+
+    def __str__(self):
+        return self.name
+
+
+class ListingChatMessage(models.Model):
+    class Role(models.TextChoices):
+        USER = "user", "User"
+        ASSISTANT = "assistant", "Assistant"
+
+    listing = models.ForeignKey(GearListing, on_delete=models.CASCADE, related_name="chat_messages")
+    user = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.CASCADE, related_name="gear_chats")
+    role = models.CharField(max_length=10, choices=Role.choices)
+    content = models.TextField()
+    model = models.CharField(max_length=60, blank=True, default="")
+    sources = models.JSONField(default=list, blank=True, help_text="Web sources used (search grounding)")
+    tokens = models.PositiveIntegerField(default=0)
+    cost_usd = models.DecimalField(max_digits=10, decimal_places=6, default=0)
+    created_at = models.DateTimeField(default=timezone.now)
+
+    class Meta:
+        ordering = ["created_at", "id"]
+        indexes = [models.Index(fields=["listing", "user", "created_at"])]

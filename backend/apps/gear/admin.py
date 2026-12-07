@@ -4,7 +4,7 @@ from django.utils.html import format_html
 from .models import (
     AlertRule, CatalogItem, CompSnapshot, GearListing, MarketLocation,
     PipelineEvent, PipelineSettings, PriceObservation, SearchDefinition,
-    SearchTarget, ServiceHeartbeat,
+    SearchTarget, ServiceHeartbeat, RiderProfile, ListingChatMessage,
 )
 
 
@@ -102,3 +102,14 @@ class ServiceHeartbeatAdmin(admin.ModelAdmin):
 
 admin.site.register(CompSnapshot)
 admin.site.register(AlertRule)
+
+
+@admin.register(RiderProfile)
+class RiderProfileAdmin(admin.ModelAdmin):
+    list_display = ["name", "user", "is_active", "height_cm", "boot_mondo", "ability", "alert_on_fit"]
+
+
+@admin.register(ListingChatMessage)
+class ListingChatMessageAdmin(admin.ModelAdmin):
+    list_display = ["listing", "user", "role", "created_at", "model", "tokens"]
+    raw_id_fields = ["listing"]

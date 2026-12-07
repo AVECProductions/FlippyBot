@@ -9,4 +9,7 @@ urlpatterns = [
     path("gear/stats/", views.stats, name="stats"),
     path("gear/listings/<int:pk>/", views.listing_detail, name="listing-detail"),
     path("gear/listings/<int:pk>/action/", views.listing_action, name="listing-action"),
+    path("gear/listings/<int:pk>/chat/", views.listing_chat, name="listing-chat"),
+    path("gear/profiles/", views.profiles, name="profiles"),
+    path("gear/profiles/<int:pk>/", views.profile_detail, name="profile-detail"),
 ]

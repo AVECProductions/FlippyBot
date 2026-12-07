@@ -8,6 +8,7 @@ import ScannerControlView from '../views/ScannerControlView.vue'
 import ScanBatchView from '../views/ScanBatchView.vue'
 import HistoryView from '../views/HistoryView.vue'
 import DealsView from '../views/DealsView.vue'
+import ProfileView from '../views/ProfileView.vue'
 
 const routes = [
   {
@@ -18,6 +19,12 @@ const routes = [
     path: '/deals',
     name: 'deals',
     component: DealsView,
+    meta: { requiresAuth: true }
+  },
+  {
+    path: '/profile',
+    name: 'profile',
+    component: ProfileView,
     meta: { requiresAuth: true }
   },
   {

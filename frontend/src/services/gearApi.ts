@@ -34,6 +34,19 @@ export interface Deal {
   is_live: boolean
   user_action: UserAction
   priority: number
+  fit: FitResult | null
+}
+
+export type FitStatus = 'fit' | 'close' | 'no' | 'unknown'
+
+export interface FitResult {
+  status: FitStatus
+  profile: string
+  profile_id: number
+  reasons: string[]
+  range: string
+  wishlist_hits: string[]
+  over_budget: boolean
 }
 
 export interface DealDetail extends Deal {
@@ -64,6 +77,7 @@ export interface DealFilters {
   max_price?: number | null
   sort?: 'score' | 'profit' | 'newest'
   show?: 'active' | 'all' | 'dismissed' | 'contacted' | 'bought'
+  fits?: '' | 'fit' | 'close'
 }
 
 export const fetchDeals = async (filters: DealFilters = {}): Promise<Deal[]> => {
@@ -82,3 +96,54 @@ export const setDealAction = async (id: number, action: UserAction) =>
   (await apiClient.post(`/gear/listings/${id}/action/`, { action })).data
 
 export const fetchGearStats = async (): Promise<GearStats> => (await apiClient.get('/gear/stats/')).data
+
+// ── Rider profiles ────────────────────────────────────────────────────────────
+export type Ability = 'beginner' | 'intermediate' | 'advanced' | 'expert'
+
+export interface RiderProfile {
+  id?: number
+  name: string
+  is_active: boolean
+  height_cm: number | null
+  weight_kg: number | null
+  boot_mondo: string | number | null
+  boot_last_mm: number | null
+  ability: Ability
+  gear_gender: 'any' | 'mens' | 'womens'
+  styles: string[]
+  wants: GearCategory[]
+  ski_length_min: number | null
+  ski_length_max: number | null
+  board_length_min: number | null
+  board_length_max: number | null
+  max_budget: string | number | null
+  wishlist: string[]
+  notes: string
+  alert_on_fit: boolean
+  alert_min_profit: string | number
+  ski_range?: [number, number] | null
+  board_range?: [number, number] | null
+}
+
+export const fetchProfiles = async (): Promise<RiderProfile[]> => (await apiClient.get('/gear/profiles/')).data
+export const saveProfile = async (p: RiderProfile): Promise<RiderProfile> =>
+  p.id
+    ? (await apiClient.put(`/gear/profiles/${p.id}/`, p)).data
+    : (await apiClient.post('/gear/profiles/', p)).data
+export const deleteProfile = async (id: number) => apiClient.delete(`/gear/profiles/${id}/`)
+
+// ── Listing chat ──────────────────────────────────────────────────────────────
+export interface ChatMessage {
+  id: number
+  role: 'user' | 'assistant'
+  content: string
+  sources: { title: string; url: string }[]
+  model: string
+  created_at: string
+}
+
+export const fetchChat = async (listingId: number): Promise<ChatMessage[]> =>
+  (await apiClient.get(`/gear/listings/${listingId}/chat/`)).data
+export const sendChat = async (listingId: number, message: string): Promise<ChatMessage> =>
+  (await apiClient.post(`/gear/listings/${listingId}/chat/`, { message }, { timeout: 120_000 })).data
+export const clearChat = async (listingId: number) => apiClient.delete(`/gear/listings/${listingId}/chat/`)
