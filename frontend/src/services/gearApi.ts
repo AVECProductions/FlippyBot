@@ -150,3 +150,35 @@ export const fetchChat = async (listingId: number): Promise<ChatMessage[]> =>
 export const sendChat = async (listingId: number, message: string): Promise<ChatMessage> =>
   (await apiClient.post(`/gear/listings/${listingId}/chat/`, { message }, { timeout: 120_000 })).data
 export const clearChat = async (listingId: number) => apiClient.delete(`/gear/listings/${listingId}/chat/`)
+
+// ── Pipeline / queue monitor ──────────────────────────────────────────────────
+export type PipelineStage = 'raw' | 'queued' | 'enriched' | 'identified' | 'judged' | 'skipped' | 'failed'
+
+export interface PipelineData {
+  now: string
+  stages: { stage: PipelineStage; label: string; count: number; service: string; oldest_wait_s: number | null }[]
+  services: {
+    service: string; state: string; detail: string; online: boolean; last_seen_s: number | null
+    processed_total: number; done_1h: number; done_24h: number
+  }[]
+  backlog: number
+  new_1h: number
+  finished_1h: number
+  cost_24h: number
+  errors_24h: number
+  stage: PipelineStage
+  items: {
+    id: number; title: string; asking_price: string | null; priority: number; priority_reason: string
+    category: string; catalog_label: string; city_text: string; thumb: string | null; url: string
+    waiting_s: number | null; claimed_by: string; error_count: number; last_error: string
+    est_profit: string | null; confidence: number | null
+  }[]
+  upcoming_searches: { name: string; due_in_s: number; last_cards: number | null; last_new: number | null; failures: number }[]
+  events: {
+    at: string; service: string; event: string; stage_from: string; stage_to: string; title: string
+    listing_id: number | null; error: string; duration_ms: number; cost_usd: number; detail: Record<string, any>
+  }[]
+}
+
+export const fetchPipeline = async (stage: PipelineStage = 'queued', limit = 50): Promise<PipelineData> =>
+  (await apiClient.get('/gear/pipeline/', { params: { stage, limit } })).data

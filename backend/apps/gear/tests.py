@@ -756,3 +756,22 @@ class PricingTests(SimpleTestCase):
         self.assertEqual(price_for("gemini-3.6-flash", jan), (1.50, 7.50))
         self.assertEqual(price_for("gemini-3.5-flash-lite", jan), (0.30, 2.50))
         self.assertEqual(cost_usd("gemini-3.5-flash-lite", 1_000_000, 100_000, dec), 0.55)
+
+
+class PipelineApiTests(TestCase):
+    def test_pipeline_endpoint(self):
+        from django.contrib.auth.models import User
+        from rest_framework.test import APIClient
+        c = APIClient()
+        c.force_authenticate(User.objects.create_user("pp"))
+        GearListing.objects.create(fb_item_id="q1", url="https://x", title="Volkl Mantra", stage=Stage.QUEUED, priority=80)
+        GearListing.objects.create(fb_item_id="q2", url="https://x", title="Old skis", stage=Stage.QUEUED, priority=40)
+        GearListing.objects.create(fb_item_id="s1", url="https://x", title="Kids sled", stage=Stage.SKIPPED)
+        r = c.get("/api/gear/pipeline/?stage=queued")
+        self.assertEqual(r.status_code, 200)
+        self.assertEqual([i["title"] for i in r.data["items"]], ["Volkl Mantra", "Old skis"])   # claim order
+        st = {s["stage"]: s for s in r.data["stages"]}
+        self.assertEqual(st["queued"]["count"], 2)
+        self.assertEqual(st["queued"]["service"], "enricher")
+        self.assertEqual(r.data["backlog"], 2)
+        self.assertEqual(c.get("/api/gear/pipeline/?stage=skipped").data["items"][0]["title"], "Kids sled")

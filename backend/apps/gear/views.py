@@ -11,7 +11,7 @@ from rest_framework.permissions import IsAuthenticated
 from rest_framework.response import Response
 
 from .fit import best_fit
-from .models import (CatalogItem, GearListing, ListingChatMessage, PipelineEvent, RiderProfile,
+from .models import (CatalogItem, GearListing, ListingChatMessage, PipelineEvent, RiderProfile, SearchTarget,
                      ServiceHeartbeat, Stage)
 
 HEARTBEAT_STALE = timedelta(seconds=45)
@@ -268,3 +268,103 @@ def listing_chat(request, pk):
     except ChatUnavailable as e:
         return Response({"error": str(e)}, status=status.HTTP_503_SERVICE_UNAVAILABLE)
     return Response(ChatMessageSerializer(answer).data, status=status.HTTP_201_CREATED)
+
+
+# ─── Pipeline / queue monitor ─────────────────────────────────────────────────
+
+PIPELINE_STAGES = ["raw", "queued", "enriched", "identified", "judged", "skipped", "failed"]
+# Which service works each waiting stage
+STAGE_SERVICE = {"raw": "prioritizer", "queued": "enricher", "enriched": "identifier", "identified": "valuator"}
+
+
+def _queue_row(l, now):
+    return {
+        "id": l.id, "title": l.title[:120], "asking_price": l.asking_price, "priority": l.priority,
+        "priority_reason": (l.priority_reason or "")[:200], "category": l.category or l.search_category,
+        "catalog_label": str(l.catalog_item) if l.catalog_item_id else "", "city_text": l.city_text,
+        "thumb": (l.photos or [None])[0] or l.thumb_url, "url": l.url,
+        "waiting_s": int((now - l.stage_changed_at).total_seconds()) if l.stage_changed_at else None,
+        "claimed_by": l.claimed_by, "error_count": l.error_count, "last_error": (l.last_error or "")[:300],
+        "est_profit": l.est_profit, "confidence": l.confidence,
+    }
+
+
+@api_view(["GET"])
+@permission_classes([IsAuthenticated])
+def pipeline(request):
+    """Everything the Pipeline page needs in one call. ?stage=queued&limit=50 picks the list shown."""
+    now = timezone.now()
+    hour_ago = now - timedelta(hours=1)
+    day_ago = now - timedelta(hours=24)
+
+    counts = dict(GearListing.objects.values_list("stage").annotate(n=Count("id")))
+    stages = []
+    for st in PIPELINE_STAGES:
+        oldest = (GearListing.objects.filter(stage=st).order_by("stage_changed_at")
+                  .values_list("stage_changed_at", flat=True).first()) if st in STAGE_SERVICE else None
+        stages.append({
+            "stage": st, "label": Stage(st).label, "count": counts.get(st, 0),
+            "service": STAGE_SERVICE.get(st, ""),
+            "oldest_wait_s": int((now - oldest).total_seconds()) if oldest else None,
+        })
+
+    # Throughput: items each service moved forward in the last hour / 24h
+    moved = PipelineEvent.objects.filter(event="advance")
+    per_hour = dict(moved.filter(created_at__gte=hour_ago).values_list("service").annotate(n=Count("id")))
+    per_day = dict(moved.filter(created_at__gte=day_ago).values_list("service").annotate(n=Count("id")))
+    scraped = PipelineEvent.objects.filter(service="scraper", event="scrape")
+    new_hour = sum((e.get("new") or 0) for e in scraped.filter(created_at__gte=hour_ago).values_list("detail", flat=True))
+
+    services = []
+    for h in ServiceHeartbeat.objects.order_by("id"):
+        services.append({
+            "service": h.service, "state": h.state, "detail": h.detail,
+            "online": bool(h.last_seen_at and now - h.last_seen_at < HEARTBEAT_STALE),
+            "last_seen_s": int((now - h.last_seen_at).total_seconds()) if h.last_seen_at else None,
+            "processed_total": h.processed_total,
+            "done_1h": per_hour.get(h.service, 0) if h.service != "scraper" else scraped.filter(created_at__gte=hour_ago).count(),
+            "done_24h": per_day.get(h.service, 0) if h.service != "scraper" else scraped.filter(created_at__gte=day_ago).count(),
+        })
+
+    # Waiting work in, vs work out, over the last hour (for "keeping up?")
+    backlog = sum(counts.get(s, 0) for s in ("raw", "queued", "enriched", "identified"))
+    finished_1h = per_hour.get("valuator", 0)
+
+    # Selected stage list
+    stage = request.query_params.get("stage", "queued")
+    if stage not in PIPELINE_STAGES:
+        stage = "queued"
+    limit = min(int(request.query_params.get("limit", 50) or 50), 200)
+    qs = GearListing.objects.filter(stage=stage).select_related("catalog_item")
+    if stage in STAGE_SERVICE:
+        qs = qs.order_by("-priority", "stage_changed_at")          # claim order
+    else:
+        qs = qs.order_by("-stage_changed_at")                      # most recent first
+    items = [_queue_row(l, now) for l in qs[:limit]]
+
+    # Upcoming + recent searches
+    targets = (SearchTarget.objects.filter(search__enabled=True)
+               .select_related("search", "location").order_by("next_run_at")[:12])
+    upcoming = [{
+        "name": f"{t.search.name} @ {t.location.name}", "due_in_s": int((t.next_run_at - now).total_seconds()),
+        "last_cards": t.last_card_count, "last_new": t.last_new_count, "failures": t.consecutive_failures,
+    } for t in targets]
+
+    events = []
+    for e in (PipelineEvent.objects.select_related("listing").order_by("-created_at")[:40]):
+        events.append({
+            "at": e.created_at, "service": e.service, "event": e.event,
+            "stage_from": e.stage_from, "stage_to": e.stage_to,
+            "title": (e.listing.title[:80] if e.listing_id else (e.detail or {}).get("target", "")),
+            "listing_id": e.listing_id, "error": (e.error or "")[:200],
+            "duration_ms": e.duration_ms, "cost_usd": float(e.cost_usd or 0),
+            "detail": {k: v for k, v in (e.detail or {}).items() if k in ("new", "cards", "priority", "model", "title", "reason")},
+        })
+
+    return Response({
+        "now": now, "stages": stages, "services": services, "backlog": backlog,
+        "new_1h": new_hour, "finished_1h": finished_1h,
+        "cost_24h": float(PipelineEvent.objects.filter(created_at__gte=day_ago).aggregate(s=Sum("cost_usd"))["s"] or 0),
+        "errors_24h": PipelineEvent.objects.filter(created_at__gte=day_ago, event="error").count(),
+        "stage": stage, "items": items, "upcoming_searches": upcoming, "events": events,
+    })
