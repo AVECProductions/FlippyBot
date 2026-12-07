@@ -108,6 +108,9 @@ export interface RiderProfile {
   weight_kg: number | null
   boot_mondo: string | number | null
   boot_last_mm: number | null
+  boot_flex_min: number | null
+  boot_flex_max: number | null
+  current_boot: string
   ability: Ability
   gear_gender: 'any' | 'mens' | 'womens'
   styles: string[]

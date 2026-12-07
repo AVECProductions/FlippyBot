@@ -372,6 +372,10 @@ class RiderProfile(models.Model):
     weight_kg = models.PositiveSmallIntegerField(null=True, blank=True)
     boot_mondo = models.DecimalField(max_digits=4, decimal_places=1, null=True, blank=True)
     boot_last_mm = models.PositiveSmallIntegerField(null=True, blank=True, help_text="Preferred boot last width")
+    boot_flex_min = models.PositiveSmallIntegerField(null=True, blank=True)
+    boot_flex_max = models.PositiveSmallIntegerField(null=True, blank=True)
+    current_boot = models.CharField(max_length=120, blank=True, default="",
+                                    help_text="Boot that fits you best, e.g. 'Atomic Hawx Ultra 120 S'")
     ability = models.CharField(max_length=20, choices=Ability.choices, default=Ability.INTERMEDIATE)
     gear_gender = models.CharField(max_length=10, choices=GearGender.choices, default=GearGender.ANY)
     styles = models.JSONField(default=list, blank=True, help_text='e.g. ["all-mountain","powder","touring","park"]')

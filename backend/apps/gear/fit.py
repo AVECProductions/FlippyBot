@@ -13,6 +13,7 @@ Returns a dict the API and alerts both use:
 from __future__ import annotations
 
 import math
+import re
 from decimal import Decimal
 from typing import Iterable, List, Optional, Tuple
 
@@ -27,6 +28,94 @@ SKI_OFFSETS = {
 }
 BOARD_ABILITY_SHIFT = {"beginner": -3, "intermediate": 0, "advanced": 1, "expert": 2}
 CLOSE_MARGIN_CM = 5
+
+
+# Typical (medium-size) last widths for popular boot families, most specific first.
+# Matched against "brand model" in lowercase. Explicit LV/MV/HV tokens win over the family default.
+BOOT_LASTS = [
+    (r"\b(lv|low volume|narrow)\b", 98),
+    (r"\b(mv|mid volume)\b", 100),
+    (r"\b(hv|high volume|wide)\b", 102),
+    (r"hawx ultra", 98), (r"hawx prime", 100), (r"hawx magna", 102), (r"\bredster\b", 95),
+    (r"\bbackland\b", 98),
+    (r"lange.*\brs\b", 97), (r"lange.*\bxt3?\b", 97), (r"lange.*\brx\b", 100), (r"lange.*\blx\b", 102),
+    (r"s/lab", 98), (r"s/pro alpha", 98), (r"s/max", 98), (r"shift pro", 100), (r"s/pro", 100),
+    (r"qst pro", 100), (r"x pro", 100), (r"x access", 104),
+    (r"mach ?1", 100), (r"cochise", 99), (r"zero g", 99),
+    (r"speed ?machine", 100), (r"pro ?machine", 98), (r"sport ?machine", 102),
+    (r"\blupo\b", 98), (r"panterra", 100), (r"\bds\b.*dalbello|dalbello.*\bds\b", 98),
+    (r"raptor", 98), (r"nexo", 100),
+    (r"alltrack", 102), (r"hi-?speed", 102),
+    (r"maestrale", 101),
+]
+BOOT_LASTS = [(re.compile(rx), mm) for rx, mm in BOOT_LASTS]
+
+
+def boot_last(listing) -> Optional[int]:
+    attrs = (listing.catalog_item.attributes or {}) if listing.catalog_item_id else {}
+    if attrs.get("last_mm"):
+        try:
+            return int(float(attrs["last_mm"]))
+        except (TypeError, ValueError):
+            pass
+    name = (str(listing.catalog_item) if listing.catalog_item_id else listing.title or "").lower()
+    for rx, mm in BOOT_LASTS:
+        if rx.search(name):
+            return mm
+    return None
+
+
+def boot_flex(listing) -> Optional[int]:
+    """Flex is almost always the number in the model name: 'Hawx Ultra 120 S' → 120."""
+    attrs = (listing.catalog_item.attributes or {}) if listing.catalog_item_id else {}
+    if attrs.get("flex"):
+        try:
+            return int(attrs["flex"])
+        except (TypeError, ValueError):
+            pass
+    name = listing.catalog_item.model if listing.catalog_item_id else (listing.title or "")
+    for n in re.findall(r"(?<![\d.])(\d{2,3})(?![\d.]|\s?(?:mm|cm))", name):
+        if 50 <= int(n) <= 150 and int(n) % 5 == 0:
+            return int(n)
+    return None
+
+
+def _downgrade(out: dict, to: str):
+    if RANK[to] < RANK.get(out["status"], 0) or out["status"] == "unknown" and to == "no":
+        out["status"] = to
+
+
+def _check_boot_shape(listing, p, out: dict):
+    reasons = out["reasons"]
+    if p.boot_last_mm:
+        last = boot_last(listing)
+        if last is None:
+            reasons.append(f"Last width unknown (you want ~{p.boot_last_mm}mm)")
+        else:
+            diff = last - p.boot_last_mm
+            if abs(diff) <= 1:
+                reasons.append(f"{last}mm last matches your {p.boot_last_mm}mm")
+            elif diff >= 4:
+                _downgrade(out, "no")
+                reasons.append(f"{last}mm last is much wider than your {p.boot_last_mm}mm — you'd swim in it")
+            elif diff >= 2:
+                _downgrade(out, "close")
+                reasons.append(f"{last}mm last is roomier than your {p.boot_last_mm}mm")
+            elif diff <= -4:
+                _downgrade(out, "no")
+                reasons.append(f"{last}mm last is much narrower than your {p.boot_last_mm}mm")
+            else:
+                _downgrade(out, "close")
+                reasons.append(f"{last}mm last is narrower than your {p.boot_last_mm}mm (may need punching)")
+    if p.boot_flex_min or p.boot_flex_max:
+        flex = boot_flex(listing)
+        lo, hi = p.boot_flex_min or 0, p.boot_flex_max or 999
+        if flex is not None and not (lo <= flex <= hi):
+            _downgrade(out, "close")
+            want = f"{lo}–{hi}" if p.boot_flex_min and p.boot_flex_max else (f"{lo}+" if p.boot_flex_min else f"≤{hi}")
+            reasons.append(f"Flex {flex} is outside your {want}")
+        elif flex is not None:
+            reasons.append(f"Flex {flex} is in your range")
 
 
 def ski_range(p) -> Optional[Tuple[int, int]]:
@@ -149,6 +238,8 @@ def fit_for_profile(listing, p) -> Optional[dict]:
                 "close": f"Mondo {listing.boot_mondo:g} is one shell off your {p.boot_mondo:g}",
                 "no": f"Mondo {listing.boot_mondo:g} won't fit your {p.boot_mondo:g}",
             }[out["status"]])
+        if out["status"] != "no":
+            _check_boot_shape(listing, p, out)
     else:
         reasons.append("Can't size this listing automatically")
 

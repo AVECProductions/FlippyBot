@@ -704,3 +704,44 @@ class ProfileAndChatApiTests(TestCase):
         self.assertIn("Salomon QST 106 181", d)
         self.assertIn("mostly tree skiing", d)
         self.assertIn("Automatic fit check: FIT", d)
+
+
+class BootShapeTests(TestCase):
+    def setUp(self):
+        from django.contrib.auth.models import User
+        from .models import RiderProfile
+        self.p = RiderProfile.objects.create(user=User.objects.create_user("b"), name="Me", boot_mondo=Decimal("25.5"),
+                                             boot_last_mm=98, boot_flex_min=110, boot_flex_max=130)
+        self.n = 0
+
+    def _boot(self, brand, model, mondo="25.5"):
+        from .models import CatalogItem
+        self.n += 1
+        ci = CatalogItem.objects.create(category="ski_boot", brand=brand, model=model)
+        return GearListing.objects.create(fb_item_id=f"b{self.n}", url="https://x", title=f"{brand} {model}",
+                                          category="ski_boot", boot_mondo=Decimal(mondo), catalog_item=ci)
+
+    def test_last_and_flex_lookup(self):
+        from .fit import boot_flex, boot_last
+        self.assertEqual(boot_last(self._boot("Atomic", "Hawx Ultra 120 S")), 98)
+        self.assertEqual(boot_last(self._boot("Atomic", "Hawx Magna 110")), 102)
+        self.assertEqual(boot_last(self._boot("Tecnica", "Mach1 LV 120")), 98)
+        self.assertEqual(boot_last(self._boot("Lange", "RX 120")), 100)
+        self.assertEqual(boot_flex(self._boot("Atomic", "Hawx Ultra 120 S")), 120)
+        self.assertEqual(boot_flex(self._boot("Salomon", "S/Pro 100")), 100)
+        self.assertIsNone(boot_last(self._boot("Brandless", "Mystery")))
+
+    def test_fit_statuses(self):
+        from .fit import fit_for_profile
+        st = lambda b, m, mondo="25.5": fit_for_profile(self._boot(b, m, mondo), self.p)["status"]
+        self.assertEqual(st("Atomic", "Hawx Ultra 120 S"), "fit")
+        self.assertEqual(st("Lange", "RX 120"), "close")              # 100mm: roomier
+        self.assertEqual(st("Atomic", "Hawx Ultra 90"), "close")      # flex outside 110–130
+        self.assertEqual(st("Atomic", "Hawx Ultra 120", "28.5"), "no")
+
+
+    def test_magna_is_no(self):
+        from .fit import fit_for_profile
+        r = fit_for_profile(self._boot("Atomic", "Hawx Magna 120"), self.p)
+        self.assertEqual(r["status"], "no")
+        self.assertIn("swim", " ".join(r["reasons"]))

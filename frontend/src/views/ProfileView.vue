@@ -56,8 +56,34 @@
             <span class="hint">{{ mondoHint }}</span>
           </label>
           <label class="block">
-            <span class="lbl">Boot last (mm)</span>
-            <input v-model.number="form.boot_last_mm" type="number" min="90" max="110" class="inp" placeholder="optional" />
+            <span class="lbl">Boot last (width)</span>
+            <select v-model.number="form.boot_last_mm" class="inp">
+              <option :value="null">Don't know</option>
+              <option :value="95">95mm race</option>
+              <option :value="97">97mm narrow</option>
+              <option :value="98">98mm low volume</option>
+              <option :value="99">99mm</option>
+              <option :value="100">100mm medium</option>
+              <option :value="101">101mm</option>
+              <option :value="102">102mm wide</option>
+              <option :value="104">104mm+ extra wide</option>
+            </select>
+          </label>
+        </div>
+
+        <div class="grid grid-cols-1 sm:grid-cols-3 gap-3">
+          <label class="block sm:col-span-1">
+            <span class="lbl">Boot that fits you best</span>
+            <input v-model="form.current_boot" class="inp" placeholder="e.g. Atomic Hawx Ultra 120 S" />
+            <span class="hint">{{ currentBootHint }}</span>
+          </label>
+          <label class="block">
+            <span class="lbl">Boot flex min</span>
+            <input v-model.number="form.boot_flex_min" type="number" step="10" min="50" max="150" class="inp" placeholder="any" />
+          </label>
+          <label class="block">
+            <span class="lbl">Boot flex max</span>
+            <input v-model.number="form.boot_flex_max" type="number" step="10" min="50" max="150" class="inp" placeholder="any" />
           </label>
         </div>
 
@@ -173,6 +199,7 @@ const styleOptions = ['groomers', 'all-mountain', 'trees', 'moguls', 'powder', '
 
 const blank = (): RiderProfile => ({
   name: 'Me', is_active: true, height_cm: null, weight_kg: null, boot_mondo: null, boot_last_mm: null,
+  boot_flex_min: null, boot_flex_max: null, current_boot: '',
   ability: 'intermediate', gear_gender: 'any', styles: [], wants: ['ski', 'ski_boot', 'snowboard'],
   ski_length_min: null, ski_length_max: null, board_length_min: null, board_length_max: null,
   max_budget: null, wishlist: [], notes: '', alert_on_fit: true, alert_min_profit: 0,
@@ -241,6 +268,39 @@ const computedBoard = computed(() => {
   if (f.styles.includes('park')) lo -= 3
   return `${Math.floor(lo + shift)}–${Math.ceil(hi + shift)}cm`
 })
+// Mirrors the BOOT_LASTS table in backend/apps/gear/fit.py (subset) to prefill last + flex.
+const KNOWN_LASTS: [RegExp, number][] = [
+  [/\b(lv|low volume|narrow)\b/, 98], [/\b(mv|mid volume)\b/, 100], [/\b(hv|high volume|wide)\b/, 102],
+  [/hawx ultra/, 98], [/hawx prime/, 100], [/hawx magna/, 102], [/lange.*\brs\b/, 97], [/lange.*\brx\b/, 100],
+  [/lange.*\blx\b/, 102], [/s\/lab/, 98], [/s\/max/, 98], [/s\/pro/, 100], [/mach ?1/, 100], [/cochise/, 99],
+  [/speed ?machine/, 100], [/pro ?machine/, 98], [/sport ?machine/, 102], [/lupo/, 98], [/panterra/, 100],
+  [/raptor/, 98], [/nexo/, 100], [/alltrack/, 102], [/maestrale/, 101],
+]
+const parsedBoot = computed(() => {
+  const name = (form.value?.current_boot || '').toLowerCase()
+  if (!name) return null
+  const last = KNOWN_LASTS.find(([rx]) => rx.test(name))?.[1] ?? null
+  const flexMatch = name.match(/(?<![\d.])(\d{2,3})(?![\d.])/)
+  const flex = flexMatch && +flexMatch[1] >= 50 && +flexMatch[1] <= 150 ? +flexMatch[1] : null
+  return { last, flex }
+})
+const currentBootHint = computed(() => {
+  const b = parsedBoot.value
+  if (!b) return 'Helps the chat give fit advice'
+  const parts = [b.last ? `${b.last}mm last` : 'last unknown', b.flex ? `flex ${b.flex}` : '']
+  return parts.filter(Boolean).join(' · ')
+})
+// Prefill last/flex from the current boot when those are blank.
+watch(parsedBoot, b => {
+  const f = form.value
+  if (!f || !b) return
+  if (b.last && !f.boot_last_mm) f.boot_last_mm = b.last
+  if (b.flex && !f.boot_flex_min && !f.boot_flex_max) {
+    f.boot_flex_min = b.flex - 10
+    f.boot_flex_max = b.flex + 10
+  }
+})
+
 const mondoHint = computed(() => {
   const m = Number(form.value?.boot_mondo)
   if (!m) return 'Mondo ≈ foot length in cm'
@@ -256,7 +316,7 @@ function toggle<T>(arr: T[], v: T) {
 
 const clean = (p: RiderProfile): RiderProfile => {
   const out: any = { ...p }
-  for (const k of ['boot_mondo', 'max_budget', 'boot_last_mm', 'ski_length_min', 'ski_length_max', 'board_length_min', 'board_length_max']) {
+  for (const k of ['boot_mondo', 'max_budget', 'boot_last_mm', 'boot_flex_min', 'boot_flex_max', 'ski_length_min', 'ski_length_max', 'board_length_min', 'board_length_max']) {
     if (out[k] === '' || out[k] === undefined) out[k] = null
   }
   if (out.alert_min_profit === '' || out.alert_min_profit === null) out.alert_min_profit = 0

@@ -101,6 +101,8 @@ def dossier(listing: GearListing, profiles: Sequence[RiderProfile]) -> str:
             lines.append(
                 f"- {p.name}: height {p.height_cm or '?'}cm, weight {p.weight_kg or '?'}kg, "
                 f"boot mondo {p.boot_mondo or '?'}" + (f" (last {p.boot_last_mm}mm)" if p.boot_last_mm else "")
+                + (f", boot flex {p.boot_flex_min or '?'}–{p.boot_flex_max or '?'}" if (p.boot_flex_min or p.boot_flex_max) else "")
+                + (f", best-fitting boot so far: {p.current_boot}" if p.current_boot else "")
                 + f", {p.ability}, styles {', '.join(p.styles or []) or '?'}, wants {', '.join(p.wants or []) or 'anything'}, "
                 f"gear gender pref {p.gear_gender}, budget {_money(p.max_budget)}"
                 + (f", ski range {sr[0]}–{sr[1]}cm" if sr else "")
