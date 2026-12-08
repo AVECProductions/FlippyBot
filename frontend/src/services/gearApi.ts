@@ -3,6 +3,7 @@ import { apiClient } from './api'
 
 export type GearCategory = 'ski' | 'ski_boot' | 'snowboard' | 'bundle'
 export type UserAction = '' | 'dismissed' | 'contacted' | 'bought' | 'passed'
+export type Zone = 'home' | 'denver' | 'mountains' | 'other' | 'ship' | ''
 
 export interface Deal {
   id: number
@@ -35,6 +36,7 @@ export interface Deal {
   user_action: UserAction
   priority: number
   fit: FitResult | null
+  zone: Zone
 }
 
 export type FitStatus = 'fit' | 'close' | 'no' | 'unknown'
@@ -78,6 +80,7 @@ export interface DealFilters {
   sort?: 'score' | 'profit' | 'newest'
   show?: 'active' | 'all' | 'dismissed' | 'contacted' | 'bought'
   fits?: '' | 'fit' | 'close'
+  zone?: Zone
 }
 
 export const fetchDeals = async (filters: DealFilters = {}): Promise<Deal[]> => {
@@ -96,6 +99,11 @@ export const setDealAction = async (id: number, action: UserAction) =>
   (await apiClient.post(`/gear/listings/${id}/action/`, { action })).data
 
 export const fetchGearStats = async (): Promise<GearStats> => (await apiClient.get('/gear/stats/')).data
+
+export interface NearMeZone { zone: Zone; label: string; total: number; deals: Deal[] }
+export interface NearMeData { home_city: string; home_radius_mi: number; zones: NearMeZone[] }
+export const fetchNearMe = async (fitsOnly = false, limit = 12): Promise<NearMeData> =>
+  (await apiClient.get('/gear/near-me/', { params: { limit, ...(fitsOnly ? { fits: 1 } : {}) } })).data
 
 // ── Rider profiles ────────────────────────────────────────────────────────────
 export type Ability = 'beginner' | 'intermediate' | 'advanced' | 'expert'
@@ -124,6 +132,9 @@ export interface RiderProfile {
   notes: string
   alert_on_fit: boolean
   alert_min_profit: string | number
+  home_city: string
+  home_radius_mi: number
+  zone_alert_floors: Partial<Record<Zone, number>>
   ski_range?: [number, number] | null
   board_range?: [number, number] | null
 }

@@ -19,7 +19,7 @@ from apps.gear.models import GearListing, PipelineEvent, PipelineSettings, Price
 from . import queue
 from .browser import FacebookBrowser, FacebookRateLimiter, ListingUnavailable, LoginWall
 from .db import retry_on_locked
-from .geo import driving_miles, is_shipping_only
+from .geo import locate
 from .scraper import within_window
 from .service import ServiceLoop
 
@@ -27,7 +27,7 @@ from .service import ServiceLoop
 def apply_detail(listing: GearListing, detail: dict, settings: PipelineSettings) -> list:
     """Copy parsed detail fields onto the listing. Returns the list of changed fields."""
     now = timezone.now()
-    fields = ["description", "photos", "seller", "raw_attributes", "last_checked_at", "distance_mi"]
+    fields = ["description", "photos", "seller", "raw_attributes", "last_checked_at", "distance_mi", "zone"]
     listing.description = detail.get("description", "")[:10000]
     listing.photos = detail.get("photos", [])
     listing.seller = detail.get("seller", {})
@@ -53,8 +53,7 @@ def apply_detail(listing: GearListing, detail: dict, settings: PipelineSettings)
         listing.asking_price = price
         fields.append("asking_price")
 
-    listing.distance_mi = None if is_shipping_only(listing.city_text) else \
-        driving_miles(listing.city_text, (settings.home_lat, settings.home_lon))
+    locate(listing)  # sets distance_mi (from home) + zone
     return fields
 
 

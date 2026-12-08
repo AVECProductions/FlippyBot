@@ -355,8 +355,10 @@ class PipelineStageTests(TestCase):
         value_listing(queue.claim(Stage.IDENTIFIED, "valuator")[0], llm, self.settings)
         l.refresh_from_db()
         self.assertEqual(l.stage, Stage.JUDGED)
-        # 450 - 200 - pickup(10*2*0.35=7) - friction(22.5) = 220.5
-        self.assertEqual(float(l.est_profit), 220.5)
+        # Denver listing, default home = Denver → "home" zone, 0 mi pickup:
+        # 450 - 200 - pickup(0) - friction(22.5) = 227.5
+        self.assertEqual(float(l.est_profit), 227.5)
+        self.assertEqual(l.zone, "home")
         self.assertEqual(llm.calls, ["Valuation"])
         self.assertEqual(l.valuation["resale_source"], "llm")
 
@@ -835,3 +837,80 @@ class SlidingConfidenceTests(TestCase):
         self.assertEqual(required_confidence(None, 60), 60)
         # never stricter than the configured base
         self.assertEqual(required_confidence(600, 30), 30)
+
+
+from .models import AlertRule, RiderProfile  # noqa: E402
+
+
+class ZoneTests(TestCase):
+    def setUp(self):
+        from django.contrib.auth.models import User
+        self.user = User.objects.create_user("zoner", password="p")
+        self.profile = RiderProfile.objects.create(
+            user=self.user, name="Me", home_city="Colorado Springs",
+            zone_alert_floors={"home": 75, "denver": 150, "mountains": 200})
+
+    def test_zones_from_springs(self):
+        from . import geo
+        home = geo.home_base()
+        self.assertEqual(home.city, "Colorado Springs")
+        cases = {"Monument, CO": "home", "Woodland Park, CO": "home", "Castle Rock, CO": "denver",
+                 "Boulder, CO": "denver", "Frisco, CO": "mountains", "Salida, CO": "mountains",
+                 "Pueblo, CO": "other", "Ships to you": "ship", "Atlantis, CO": ""}
+        for city, zone in cases.items():
+            self.assertEqual(geo.zone_for(city, home), zone, city)
+
+    def test_pickup_miles_by_zone(self):
+        from . import geo
+        home = geo.home_base()
+        self.assertEqual(geo.pickup_miles("Denver, CO", "denver", home), geo.TRIP_MIN_MI)   # on the way
+        self.assertGreater(geo.pickup_miles("Boulder, CO", "denver", home), 20)             # real detour
+        self.assertEqual(geo.pickup_miles("Frisco, CO", "mountains", home), geo.TRIP_MIN_MI)
+        self.assertAlmostEqual(geo.pickup_miles("Monument, CO", "home", home),
+                               geo.driving_miles("Monument, CO", home.coords))
+
+    def test_rezone_reprices_judged_listing(self):
+        from . import geo
+        l = GearListing.objects.create(
+            fb_item_id="z1", title="Skis", city_text="Denver, CO", stage=Stage.JUDGED, confidence=80,
+            est_profit=Decimal("0"), valuation={"resale": 400, "asking": 200, "sell_friction": 20})
+        geo.rezone_all()
+        l.refresh_from_db()
+        self.assertEqual(l.zone, "denver")
+        self.assertGreater(l.distance_mi, 70)
+        self.assertEqual(float(l.est_profit), 400 - 200 - 20 - geo.TRIP_MIN_MI * 2 * 0.35)
+        self.assertEqual(l.valuation["pickup_note"], "extra on a Denver trip")
+
+    def test_zone_floor_and_fit_floor(self):
+        from .fit import zone_floor
+        self.assertEqual(zone_floor({"home": 75}, "home", 150), Decimal("75"))
+        self.assertEqual(zone_floor({"home": 75}, "denver", 150), Decimal("150"))
+        self.assertEqual(zone_floor(None, "home", 150), Decimal("150"))
+
+    def test_alert_rules_use_zone_floors(self):
+        from gear.alerts import matching_rules
+        rule = AlertRule(name="Default", min_profit=Decimal("150"), min_confidence=60, enabled=True, channels=["ntfy"])
+        l = GearListing(fb_item_id="z2", title="x", est_profit=Decimal("90"), confidence=80, is_live=True, zone="home")
+        floors = self.profile.zone_alert_floors
+        self.assertEqual(len(matching_rules(l, [rule], floors)), 1)     # $90 clears the $75 home bar
+        l.zone = "denver"
+        self.assertEqual(matching_rules(l, [rule], floors), [])         # but not the $150 Denver bar
+        l.zone, l.est_profit = "mountains", Decimal("180")
+        self.assertEqual(matching_rules(l, [rule], floors), [])         # nor $200 in the mountains
+
+    def test_near_me_api_and_home_validation(self):
+        from rest_framework.test import APIClient
+        c = APIClient()
+        c.force_authenticate(self.user)
+        GearListing.objects.create(fb_item_id="n1", title="Home deal", city_text="Monument, CO", zone="home",
+                                   stage=Stage.JUDGED, is_live=True, est_profit=Decimal("100"), deal_score=80)
+        GearListing.objects.create(fb_item_id="n2", title="Passed", city_text="Monument, CO", zone="home",
+                                   stage=Stage.JUDGED, is_live=True, est_profit=Decimal("300"), user_action="passed")
+        r = c.get("/api/gear/near-me/")
+        self.assertEqual(r.status_code, 200)
+        self.assertEqual(r.data["home_city"], "Colorado Springs")
+        zones = {z["zone"]: z for z in r.data["zones"]}
+        self.assertEqual([d["title"] for d in zones["home"]["deals"]], ["Home deal"])
+        self.assertEqual(c.get("/api/gear/deals/?zone=home").data[0]["zone"], "home")
+        bad = c.patch(f"/api/gear/profiles/{self.profile.id}/", {"home_city": "Atlantis"}, format="json")
+        self.assertEqual(bad.status_code, 400)

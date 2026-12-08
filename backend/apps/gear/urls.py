@@ -7,6 +7,7 @@ app_name = "gear"
 urlpatterns = [
     path("gear/deals/", views.deals, name="deals"),
     path("gear/stats/", views.stats, name="stats"),
+    path("gear/near-me/", views.near_me, name="near-me"),
     path("gear/pipeline/", views.pipeline, name="pipeline"),
     path("gear/tracked/", views.tracked_items, name="tracked"),
     path("gear/tracked/<int:pk>/", views.tracked_item_detail, name="tracked-detail"),

@@ -11,6 +11,7 @@ from rest_framework.permissions import IsAuthenticated
 from rest_framework.response import Response
 
 from .fit import best_fit
+from . import geo
 from .models import (CatalogItem, GearListing, ListingChatMessage, PipelineEvent, RiderProfile, SearchTarget, TrackedItem,
                      ServiceHeartbeat, Stage)
 
@@ -31,7 +32,7 @@ class DealSerializer(serializers.ModelSerializer):
             "category", "catalog_label", "size_cm", "boot_mondo", "size_text", "condition_grade",
             "condition_notes", "includes", "id_confidence", "est_resale_value", "est_profit", "confidence",
             "deal_score", "reasoning", "red_flags", "photo", "first_seen_at", "posted_at", "is_live",
-            "user_action", "priority", "fit",
+            "user_action", "priority", "fit", "zone",
         ]
 
     def get_catalog_label(self, obj):
@@ -77,7 +78,7 @@ def _decimal(v):
 def deals(request):
     """
     Ranked judged listings.
-    ?category=ski|ski_boot|snowboard|bundle  ?min_profit=50  ?max_price=500
+    ?category=ski|ski_boot|snowboard|bundle  ?min_profit=50  ?max_price=500  ?zone=home,denver
     ?sort=score|profit|newest  ?show=active|all|dismissed|contacted|bought
     ?include_gone=1  ?limit=100
     """
@@ -92,6 +93,8 @@ def deals(request):
         qs = qs.filter(asking_price__lte=mx)
     if p.get("include_gone") != "1":
         qs = qs.filter(is_live=True)
+    if p.get("zone"):
+        qs = qs.filter(zone__in=p["zone"].split(","))
 
     show = p.get("show", "active")
     if show == "active":
@@ -120,6 +123,32 @@ def deals(request):
 
 def _profiles(request):
     return list(RiderProfile.objects.filter(user=request.user, is_active=True))
+
+
+NEAR_ME_ZONES = ("home", "denver", "mountains")
+
+
+@api_view(["GET"])
+@permission_classes([IsAuthenticated])
+def near_me(request):
+    """Best live, profitable, un-passed deals per pickup zone. ?limit=12 per zone ?fits=1"""
+    limit = min(int(request.query_params.get("limit", 12) or 12), 50)
+    fits_only = request.query_params.get("fits") == "1"
+    ctx = {"profiles": _profiles(request)}
+    base = (GearListing.objects.filter(stage=Stage.JUDGED, is_live=True, est_profit__gt=0)
+            .exclude(user_action__in=["dismissed", "passed", "bought"])
+            .select_related("catalog_item").order_by("-deal_score", "-first_seen_at"))
+    zones = []
+    for z in NEAR_ME_ZONES:
+        qs = base.filter(zone=z)
+        if fits_only:
+            rows = [l for l in qs[:1000] if (f := best_fit(l, ctx["profiles"])) and f["status"] in ("fit", "close")][:limit]
+        else:
+            rows = list(qs[:limit])
+        zones.append({"zone": z, "label": geo.ZONE_LABELS[z], "total": qs.count(),
+                      "deals": DealSerializer(rows, many=True, context=ctx).data})
+    home = geo.home_base()
+    return Response({"home_city": home.city, "home_radius_mi": home.radius_mi, "zones": zones})
 
 
 @api_view(["GET"])
@@ -206,6 +235,22 @@ class RiderProfileSerializer(serializers.ModelSerializer):
             raise serializers.ValidationError("styles must be a list")
         return [str(x)[:40] for x in v][:12]
 
+    def validate_home_city(self, v):
+        v = (v or "").strip()
+        if v and not geo.coords_for(v):
+            raise serializers.ValidationError(
+                f"Don't know where '{v}' is yet. Try a nearby Colorado town (e.g. Colorado Springs, Monument).")
+        return v
+
+    def validate_zone_alert_floors(self, v):
+        if not isinstance(v, dict):
+            raise serializers.ValidationError("zone_alert_floors must be an object")
+        out = {}
+        for k, x in v.items():
+            if k in geo.ZONES and x not in (None, ""):
+                out[k] = float(x)
+        return out
+
     def validate_wishlist(self, v):
         if not isinstance(v, list):
             raise serializers.ValidationError("wishlist must be a list")
@@ -220,7 +265,9 @@ def profiles(request):
         return Response(RiderProfileSerializer(qs, many=True).data)
     ser = RiderProfileSerializer(data=request.data)
     ser.is_valid(raise_exception=True)
-    ser.save(user=request.user)
+    obj = ser.save(user=request.user)
+    if obj.home_city:
+        geo.rezone_all()
     return Response(ser.data, status=status.HTTP_201_CREATED)
 
 
@@ -230,12 +277,17 @@ def profile_detail(request, pk):
     obj = get_object_or_404(RiderProfile, pk=pk, user=request.user)
     if request.method == "GET":
         return Response(RiderProfileSerializer(obj).data)
+    home_before = (obj.home_city, obj.home_radius_mi, obj.is_active)
     if request.method == "DELETE":
         obj.delete()
+        if home_before[0]:
+            geo.rezone_all()
         return Response(status=status.HTTP_204_NO_CONTENT)
     ser = RiderProfileSerializer(obj, data=request.data, partial=request.method == "PATCH")
     ser.is_valid(raise_exception=True)
-    ser.save()
+    obj = ser.save()
+    if (obj.home_city, obj.home_radius_mi, obj.is_active) != home_before:
+        geo.rezone_all()  # distances, zones and pickup costs all hang off home
     return Response(ser.data)
 
 

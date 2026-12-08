@@ -108,6 +108,23 @@
         </div>
       </section>
 
+      <!-- Home base -->
+      <section class="bg-[#2C2C2E] rounded-lg p-4 space-y-3">
+        <div class="text-xs uppercase tracking-wide text-gray-500">Home base</div>
+        <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
+          <label class="block">
+            <span class="lbl">Home city</span>
+            <input v-model="form.home_city" class="inp" placeholder="e.g. Colorado Springs" />
+            <span class="hint">Distances, pickup costs and the Near Me page are measured from here.</span>
+          </label>
+          <label class="block">
+            <span class="lbl">"Home" means within (driving miles)</span>
+            <input v-model.number="form.home_radius_mi" type="number" min="5" max="150" step="5" class="inp" />
+            <span class="hint">Further than this sorts into Denver trip / Mountains / Further out.</span>
+          </label>
+        </div>
+      </section>
+
       <!-- What I'm looking for -->
       <section class="bg-[#2C2C2E] rounded-lg p-4 space-y-3">
         <div class="text-xs uppercase tracking-wide text-gray-500">What I'm looking for</div>
@@ -173,6 +190,17 @@
           <input v-model="form.alert_min_profit" type="number" step="10" class="inp" />
           <span class="hint">0 = priced at or below resale value. Negative = OK paying a bit over (e.g. −50).</span>
         </label>
+        <div v-if="form.home_city" class="pt-2 border-t border-gray-700/60">
+          <span class="lbl">Alert me about any deal (fits or not) when profit is at least…</span>
+          <div class="grid grid-cols-3 gap-3">
+            <label v-for="z in zoneFloorOptions" :key="z.zone" class="block">
+              <span class="text-xs text-gray-300">{{ z.label }}</span>
+              <input v-model.number="form.zone_alert_floors[z.zone]" type="number" step="25" min="0" class="inp" :placeholder="String(z.default)" />
+            </label>
+          </div>
+          <span class="hint">Lower bar for easy pickups at home; higher where it has to be worth the trip.
+            Fit alerts never need more than your fit amount above.</span>
+        </div>
       </section>
 
       <div class="flex items-center gap-3">
@@ -195,6 +223,11 @@ const categoryOptions: { value: GearCategory; label: string }[] = [
   { value: 'ski_boot', label: 'Ski boots' },
   { value: 'snowboard', label: 'Snowboards' },
 ]
+const zoneFloorOptions = [
+  { zone: 'home' as const, label: 'Home', default: 75 },
+  { zone: 'denver' as const, label: 'Denver trip', default: 150 },
+  { zone: 'mountains' as const, label: 'Mountains', default: 200 },
+]
 const styleOptions = ['groomers', 'all-mountain', 'trees', 'moguls', 'powder', 'freeride', 'park', 'touring', 'splitboard']
 
 const blank = (): RiderProfile => ({
@@ -203,6 +236,7 @@ const blank = (): RiderProfile => ({
   ability: 'intermediate', gear_gender: 'any', styles: [], wants: ['ski', 'ski_boot', 'snowboard'],
   ski_length_min: null, ski_length_max: null, board_length_min: null, board_length_max: null,
   max_budget: null, wishlist: [], notes: '', alert_on_fit: true, alert_min_profit: 0,
+  home_city: '', home_radius_mi: 35, zone_alert_floors: { home: 75, denver: 150, mountains: 200 },
 })
 
 const profiles = ref<RiderProfile[]>([])
@@ -320,6 +354,8 @@ const clean = (p: RiderProfile): RiderProfile => {
     if (out[k] === '' || out[k] === undefined) out[k] = null
   }
   if (out.alert_min_profit === '' || out.alert_min_profit === null) out.alert_min_profit = 0
+  out.zone_alert_floors = Object.fromEntries(
+    Object.entries(out.zone_alert_floors || {}).filter(([, v]) => v !== '' && v !== null && v !== undefined))
   delete out.ski_range
   delete out.board_range
   return out
@@ -331,6 +367,7 @@ async function save() {
   error.value = ''
   try {
     const saved = await saveProfile(clean(form.value))
+    if (!saved.zone_alert_floors) saved.zone_alert_floors = {}
     profiles.value[current.value] = saved
     syncFromForm()
     savedMsg.value = 'Saved — Deals page will show what fits.'
@@ -362,6 +399,7 @@ onMounted(async () => {
   try {
     profiles.value = await fetchProfiles()
     if (!profiles.value.length) profiles.value.push(blank())
+    profiles.value.forEach(p => { if (!p.zone_alert_floors || Array.isArray(p.zone_alert_floors)) p.zone_alert_floors = {} })
     syncFromForm()
   } catch (e: any) {
     error.value = `Could not load profiles: ${e?.message || e}`

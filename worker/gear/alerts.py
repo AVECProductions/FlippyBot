@@ -19,7 +19,8 @@ from typing import Callable, List, Optional
 import httpx
 from django.utils import timezone
 
-from apps.gear.fit import is_alertable_fit, required_confidence
+from apps.gear.fit import is_alertable_fit, required_confidence, zone_floor
+from apps.gear.geo import ZONE_LABELS
 from apps.gear.models import AlertRule, GearListing, PipelineEvent, RiderProfile
 
 from .db import retry_on_locked
@@ -31,7 +32,9 @@ URGENT_PROFIT = Decimal("300")
 CATEGORY_TAGS = {"ski": "ski", "ski_boot": "boot", "snowboard": "snowboarder", "bundle": "package"}
 
 
-def matching_rules(listing: GearListing, rules: List[AlertRule]) -> List[AlertRule]:
+def matching_rules(listing: GearListing, rules: List[AlertRule],
+                   zone_floors: Optional[dict] = None) -> List[AlertRule]:
+    """zone_floors (from the home profile) override a rule's min_profit for that listing's zone."""
     if listing.est_profit is None or listing.confidence is None or not listing.is_live:
         return []
     if listing.user_action in ("dismissed", "passed", "bought"):
@@ -42,7 +45,8 @@ def matching_rules(listing: GearListing, rules: List[AlertRule]) -> List[AlertRu
             continue
         if r.category and r.category != listing.category:
             continue
-        if (listing.est_profit < r.min_profit
+        floor = zone_floor(zone_floors, listing.zone, r.min_profit)
+        if (listing.est_profit < floor
                 or listing.confidence < required_confidence(listing.est_profit, r.min_confidence)):
             continue
         if r.max_distance_mi and listing.distance_mi is not None and listing.distance_mi > r.max_distance_mi:
@@ -84,6 +88,8 @@ def build_message(listing: GearListing, realert: bool = False, fit: Optional[dic
 
     reasoning = ((listing.valuation or {}).get("llm") or {}).get("reasoning", "")
     where = listing.city_text or "?"
+    if listing.zone in ("home", "denver", "mountains"):
+        where = f"{ZONE_LABELS[listing.zone]} · {where}"
     if listing.distance_mi is not None:
         where += f" ({listing.distance_mi:.0f} mi)"
     lines = [
@@ -134,9 +140,11 @@ def maybe_alert(listing: GearListing, sender: Optional[NtfySender] = None,
         if not sender.configured:
             return False
         rules = rules if rules is not None else list(AlertRule.objects.filter(enabled=True))
-        matched = [r for r in matching_rules(listing, rules) if "ntfy" in (r.channels or [])]
         if profiles is None:
-            profiles = list(RiderProfile.objects.filter(is_active=True, alert_on_fit=True))
+            profiles = list(RiderProfile.objects.filter(is_active=True))
+        home = next((p for p in profiles if p.home_city), None)
+        floors = home.zone_alert_floors if home else None
+        matched = [r for r in matching_rules(listing, rules, floors) if "ntfy" in (r.channels or [])]
         fits = matching_fits(listing, profiles)
         if not (matched or fits) or not should_alert(listing):
             return False

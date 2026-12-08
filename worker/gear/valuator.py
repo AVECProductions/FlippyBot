@@ -19,7 +19,7 @@ from . import queue
 from .alerts import maybe_alert
 from .db import retry_on_locked
 from .llm import LLMUnavailable
-from .geo import is_shipping_only
+from .geo import PICKUP_NOTES, is_shipping_only, locate
 from .prompts import VALUE_SYSTEM, Valuation, value_prompt
 from .scoring import LOCAL_ONLY_MIN_COMPS, DealInputs, comps_stats, compute_deal, size_window
 from .service import ServiceLoop
@@ -54,13 +54,14 @@ def value_listing(listing: GearListing, llm, settings: PipelineSettings, service
         )
         val = res.parsed
 
+    pickup_mi = locate(listing)  # zone-aware: Denver = detour off the home→Denver drive, etc.
     deal = compute_deal(DealInputs(
         asking=asking,
         llm_resale=float(val.resale_value_usd) if val else None,
         llm_confidence=val.confidence if val else None,
         local=local,
         id_confidence=listing.id_confidence or 0,
-        distance_mi=listing.distance_mi,
+        distance_mi=pickup_mi,
         cost_per_mile=float(settings.pickup_cost_per_mile),
         shipping_only=is_shipping_only(listing.city_text),
         multi_item=bool(ident.get("is_multi_item")) or listing.category == "bundle",
@@ -81,11 +82,12 @@ def _save_valuation(listing, deal, val, res, service):
         listing.valuation = {
             **deal.breakdown,
             "llm": val.model_dump() if val else None,
+            "pickup_note": PICKUP_NOTES.get(listing.zone, ""),
             "valued_at": timezone.now().isoformat(),
         }
         queue.advance(
             listing, Stage.JUDGED, service,
-            fields=["est_resale_value", "est_profit", "confidence", "deal_score", "valuation"],
+            fields=["est_resale_value", "est_profit", "confidence", "deal_score", "valuation", "zone", "distance_mi"],
             detail={"profit": deal.profit, "confidence": deal.confidence, "score": deal.deal_score,
                     "source": deal.breakdown["resale_source"], "model": (res.served_model or res.model) if res else None},
             tokens=res.tokens if res else 0, cost_usd=res.cost_usd if res else 0,

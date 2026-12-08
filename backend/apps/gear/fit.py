@@ -287,6 +287,15 @@ def required_confidence(profit, base: int = 60) -> int:
     return base
 
 
+def zone_floor(floors: Optional[dict], zone: str, default) -> Decimal:
+    """Profit floor for a listing's zone (home/denver/mountains), else `default`."""
+    v = (floors or {}).get(zone or "")
+    try:
+        return Decimal(str(v)) if v not in (None, "") else Decimal(str(default))
+    except Exception:
+        return Decimal(str(default))
+
+
 def is_alertable_fit(listing, p, min_confidence: int = 60) -> Optional[dict]:
     """A profile alert fires for a good-confidence deal that fits, is in budget, and meets the profit floor."""
     if not p.is_active or not p.alert_on_fit:
@@ -300,6 +309,8 @@ def is_alertable_fit(listing, p, min_confidence: int = 60) -> Optional[dict]:
         return None
     if r["status"] != "fit" and not (r["wishlist_hits"] and r["status"] in ("close", "unknown")):
         return None
-    if listing.est_profit < p.alert_min_profit:
+    # Something you'd ride never needs a higher bar than a plain deal in the same zone.
+    floor = min(Decimal(str(p.alert_min_profit)), zone_floor(p.zone_alert_floors, listing.zone, p.alert_min_profit))
+    if listing.est_profit < floor:
         return None
     return r

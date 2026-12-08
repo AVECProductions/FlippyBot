@@ -221,6 +221,8 @@ class GearListing(models.Model):
     seller = models.JSONField(default=dict, blank=True)
     raw_attributes = models.JSONField(default=dict, blank=True)
     distance_mi = models.FloatField(null=True, blank=True)
+    zone = models.CharField(max_length=12, blank=True, default="", db_index=True,
+                            help_text="home / denver / mountains / other / ship (see geo.py)")
 
     # Identification
     category = models.CharField(max_length=20, choices=Category.choices, blank=True, default="")
@@ -396,6 +398,13 @@ class RiderProfile(models.Model):
     alert_min_profit = models.DecimalField(
         max_digits=8, decimal_places=2, default=0,
         help_text="Fit alerts fire at this profit or better (0 = priced at or below resale value)")
+
+    # Home base: drives distance, pickup cost and the Home / Denver trip / Mountains zones.
+    home_city = models.CharField(max_length=80, blank=True, default="", help_text="e.g. 'Colorado Springs'")
+    home_radius_mi = models.PositiveSmallIntegerField(default=35, help_text="Driving miles that count as 'home'")
+    zone_alert_floors = models.JSONField(
+        default=dict, blank=True,
+        help_text='Deal-alert profit floor per zone, e.g. {"home": 75, "denver": 150, "mountains": 200}')
 
     created_at = models.DateTimeField(auto_now_add=True)
     updated_at = models.DateTimeField(auto_now=True)

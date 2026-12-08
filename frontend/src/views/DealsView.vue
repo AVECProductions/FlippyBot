@@ -17,8 +17,33 @@
       <span class="ml-auto text-gray-500">updated {{ lastUpdatedLabel }}</span>
     </div>
 
+    <!-- Near Me header -->
+    <div v-if="nearMe" class="flex flex-wrap items-center gap-3">
+      <h1 class="text-xl font-bold">
+        Best deals around {{ near?.home_city || 'home' }}
+      </h1>
+      <label class="flex items-center gap-2 text-sm text-gray-300">
+        <input type="checkbox" v-model="nearFitsOnly" class="w-4 h-4" /> Only gear that fits me
+      </label>
+      <router-link v-if="near && !near.home_city" to="/profile" class="text-sm text-blue-400 hover:text-blue-300">
+        Set your home city in My Profile →
+      </router-link>
+    </div>
+
+    <!-- Zone chips -->
+    <div v-if="!nearMe" class="flex flex-wrap items-center gap-2">
+      <button
+        v-for="z in zoneOptions" :key="z.value"
+        @click="filters.zone = z.value"
+        class="px-3 py-1.5 rounded-full text-sm border transition-colors"
+        :class="filters.zone === z.value
+          ? 'bg-sky-700 border-sky-500 text-white'
+          : 'bg-[#2C2C2E] border-gray-700 text-gray-300 hover:border-gray-500'"
+      >{{ z.label }}</button>
+    </div>
+
     <!-- Filters -->
-    <div class="flex flex-wrap items-center gap-2">
+    <div v-if="!nearMe" class="flex flex-wrap items-center gap-2">
       <button
         v-for="c in categories" :key="c.value"
         @click="filters.category = c.value"
@@ -67,6 +92,22 @@
 
     <!-- States -->
     <div v-if="error" class="text-red-400 text-sm">{{ error }}</div>
+    <div v-else-if="nearMe" class="space-y-6">
+      <div v-if="loading && !near" class="text-gray-400 py-12 text-center">Loading deals near you…</div>
+      <section v-for="z in near?.zones || []" :key="z.zone" class="space-y-2">
+        <div class="flex items-baseline gap-2">
+          <span class="px-2 py-0.5 rounded text-xs font-semibold" :class="zoneClass(z.zone)">{{ z.label }}</span>
+          <span class="text-sm text-gray-400">{{ zoneBlurb(z.zone) }}</span>
+          <router-link :to="{ path: '/deals', query: { zone: z.zone } }" class="ml-auto text-sm text-blue-400 hover:text-blue-300">
+            All {{ z.total }} →
+          </router-link>
+        </div>
+        <div v-if="!z.deals.length" class="text-sm text-gray-500 py-3">Nothing profitable here right now.</div>
+        <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-4">
+          <DealCard v-for="d in z.deals" :key="d.id" :deal="d" :now="now" @click="openDetail(d)" />
+        </div>
+      </section>
+    </div>
     <div v-else-if="loading && !deals.length" class="text-gray-400 py-12 text-center">Loading deals…</div>
     <div v-else-if="!deals.length" class="text-gray-400 py-12 text-center">
       No deals match yet. The pipeline is still working through
@@ -75,46 +116,8 @@
     </div>
 
     <!-- Deal cards -->
-    <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-4">
-      <div
-        v-for="d in deals" :key="d.id"
-        @click="openDetail(d)"
-        class="bg-[#2C2C2E] border rounded-lg overflow-hidden cursor-pointer hover:border-gray-500 transition-colors flex flex-col"
-        :class="isHot(d) ? 'border-orange-500/70' : 'border-gray-800'"
-      >
-        <div class="relative aspect-[4/3] bg-black">
-          <img v-if="d.photo" :src="d.photo" :alt="d.title" class="w-full h-full object-cover" loading="lazy" referrerpolicy="no-referrer" />
-          <span class="absolute top-2 left-2 px-2 py-0.5 rounded text-xs font-semibold"
-                :class="profitClass(d)">
-            {{ fmtProfit(d.est_profit) }}
-          </span>
-          <span v-if="isHot(d)" class="absolute top-2 right-2 px-2 py-0.5 rounded text-xs font-semibold bg-orange-500 text-white">HOT</span>
-          <span v-if="d.fit && (d.fit.status === 'fit' || d.fit.status === 'close')"
-                class="absolute bottom-2 left-2 px-2 py-0.5 rounded text-xs font-semibold"
-                :class="fitBadgeClass(d.fit)" :title="d.fit.reasons.join(' · ')">
-            {{ fitLabel(d.fit) }}
-          </span>
-          <span v-if="d.user_action" class="absolute bottom-2 right-2 px-2 py-0.5 rounded text-xs bg-gray-900/80 text-gray-200 capitalize">{{ d.user_action }}</span>
-        </div>
-        <div class="p-3 flex flex-col gap-1.5 flex-grow">
-          <div class="text-sm font-semibold text-white leading-snug line-clamp-2">{{ d.catalog_label || d.title }}</div>
-          <div class="text-xs text-gray-400 line-clamp-1">{{ d.title }}</div>
-          <div class="flex items-baseline gap-2 mt-1">
-            <span class="text-lg font-bold text-white">{{ money(d.asking_price) }}</span>
-            <span class="text-xs text-gray-400">→ resale {{ money(d.est_resale_value) }}</span>
-          </div>
-          <div class="flex flex-wrap gap-1.5 text-[11px]">
-            <span class="px-1.5 py-0.5 rounded bg-gray-700 text-gray-200">{{ categoryLabel(d.category) }}</span>
-            <span v-if="sizeLabel(d)" class="px-1.5 py-0.5 rounded bg-gray-700 text-gray-200">{{ sizeLabel(d) }}</span>
-            <span v-if="d.condition_grade" class="px-1.5 py-0.5 rounded" :class="gradeClass(d.condition_grade)">Cond {{ d.condition_grade }}</span>
-            <span class="px-1.5 py-0.5 rounded bg-gray-700 text-gray-200">{{ d.confidence }}% conf</span>
-          </div>
-          <div class="text-xs text-gray-400 mt-auto pt-1 flex justify-between">
-            <span>{{ d.city_text }}<span v-if="d.distance_mi !== null"> · {{ Math.round(d.distance_mi) }} mi</span></span>
-            <span>{{ ago(d.posted_at || d.first_seen_at) }}</span>
-          </div>
-        </div>
-      </div>
+    <div v-if="!nearMe" class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-4">
+      <DealCard v-for="d in deals" :key="d.id" :deal="d" :now="now" @click="openDetail(d)" />
     </div>
 
     <!-- Detail panel -->
@@ -208,7 +211,7 @@
             <div class="text-xs uppercase tracking-wide text-gray-500 mb-1">Math</div>
             <div class="flex justify-between"><span class="text-gray-400">Resale ({{ detail.valuation.resale_source }})</span><span>{{ money(detail.valuation.resale) }}</span></div>
             <div class="flex justify-between"><span class="text-gray-400">− Asking</span><span>{{ money(detail.valuation.asking) }}</span></div>
-            <div class="flex justify-between"><span class="text-gray-400">− Pickup ({{ Math.round(detail.valuation.pickup_miles) }} mi each way)</span><span>{{ money(detail.valuation.pickup_cost) }}</span></div>
+            <div class="flex justify-between"><span class="text-gray-400">− Pickup ({{ Math.round(detail.valuation.pickup_miles) }} mi each way<span v-if="detail.valuation.pickup_note"> {{ detail.valuation.pickup_note }}</span>)</span><span>{{ money(detail.valuation.pickup_cost) }}</span></div>
             <div class="flex justify-between"><span class="text-gray-400">− Selling friction (5%)</span><span>{{ money(detail.valuation.sell_friction) }}</span></div>
             <div class="flex justify-between border-t border-gray-700 pt-1 font-semibold"><span>Profit</span><span>{{ fmtProfit(selected.est_profit) }}</span></div>
             <div v-if="detail.valuation.local_comps?.n" class="text-xs text-gray-400 pt-1">
@@ -223,7 +226,7 @@
           <div v-if="detail" class="bg-[#2C2C2E] rounded p-3 text-sm space-y-1">
             <div class="text-xs uppercase tracking-wide text-gray-500 mb-1">Listing</div>
             <div class="text-gray-300">{{ selected.title }}</div>
-            <div class="text-gray-400">{{ selected.city_text }}<span v-if="selected.distance_mi !== null"> · ~{{ Math.round(selected.distance_mi) }} mi</span> · posted {{ ago(selected.posted_at || selected.first_seen_at) }}</div>
+            <div class="text-gray-400"><span v-if="ZONE_LABELS[selected.zone]" class="px-1.5 py-0.5 mr-1 rounded text-[10px] font-semibold" :class="zoneClass(selected.zone)">{{ ZONE_LABELS[selected.zone] }}</span>{{ selected.city_text }}<span v-if="selected.distance_mi !== null"> · ~{{ Math.round(selected.distance_mi) }} mi from home</span> · posted {{ ago(selected.posted_at || selected.first_seen_at) }}</div>
             <div v-if="detail.seller?.name" class="text-gray-400">
               Seller: {{ detail.seller.name }}
               <span v-if="detail.seller.review_count !== undefined">({{ detail.seller.review_count }} reviews)</span>
@@ -243,17 +246,25 @@
 
 <script setup lang="ts">
 import { computed, onMounted, onUnmounted, reactive, ref, watch } from 'vue'
+import { useRoute } from 'vue-router'
+import DealCard from '@/components/features/deals/DealCard.vue'
 import ListingChat from '@/components/features/deals/ListingChat.vue'
 import {
-  fetchDealDetail, fetchProfiles, fetchDeals, fetchGearStats, setDealAction,
-  type Deal, type DealDetail, type DealFilters, type FitResult, type GearStats, type UserAction,
+  fetchDealDetail, fetchProfiles, fetchDeals, fetchGearStats, fetchNearMe, setDealAction,
+  type Deal, type DealDetail, type DealFilters, type GearStats, type NearMeData, type UserAction, type Zone,
 } from '@/services/gearApi'
+import {
+  ZONE_LABELS, agoFrom, fitLabel, fitPanelClass, fmtProfit, includesLabel, money, sizeLabel, zoneClass,
+} from '@/utils/dealFormat'
 
 const REFRESH_MS = 60_000
-const HOT_PROFIT = 150
-const HOT_CONFIDENCE = 60
+
+const route = useRoute()
+const nearMe = computed(() => route.name === 'near-me')
 
 const deals = ref<Deal[]>([])
+const near = ref<NearMeData | null>(null)
+const nearFitsOnly = ref(false)
 const stats = ref<GearStats | null>(null)
 const loading = ref(false)
 const error = ref('')
@@ -262,8 +273,25 @@ const now = ref(Date.now())
 const selected = ref<Deal | null>(null)
 const detail = ref<DealDetail | null>(null)
 
-const filters = reactive<DealFilters>({ category: '', min_profit: 0, sort: 'score', show: 'active', fits: '' })
+const filters = reactive<DealFilters>({
+  category: '', min_profit: 0, sort: 'score', show: 'active', fits: '',
+  zone: ((route.query.zone as string) || '') as Zone,
+})
 const noProfile = ref(false)
+
+const zoneOptions = [
+  { value: '' as Zone, label: 'Everywhere' },
+  { value: 'home' as Zone, label: 'Home' },
+  { value: 'denver' as Zone, label: 'Denver trip' },
+  { value: 'mountains' as Zone, label: 'Mountains' },
+  { value: 'other' as Zone, label: 'Further out' },
+  { value: 'ship' as Zone, label: 'Ships' },
+]
+const zoneBlurb = (z: Zone) => ({
+  home: 'Easy pickup',
+  denver: 'Grab it next time you head north (profit counts only the extra miles)',
+  mountains: 'Grab it on a ski day (profit counts miles from the nearest ski town)',
+} as Record<string, string>)[z] || ''
 
 const categories = [
   { value: '' as const, label: 'All' },
@@ -282,9 +310,15 @@ const actions: { value: UserAction; label: string; active: string }[] = [
 async function load() {
   loading.value = true
   try {
-    const [d, s] = await Promise.all([fetchDeals(filters), fetchGearStats()])
-    deals.value = d
-    stats.value = s
+    if (nearMe.value) {
+      const [n, s] = await Promise.all([fetchNearMe(nearFitsOnly.value), fetchGearStats()])
+      near.value = n
+      stats.value = s
+    } else {
+      const [d, s] = await Promise.all([fetchDeals(filters), fetchGearStats()])
+      deals.value = d
+      stats.value = s
+    }
     error.value = ''
     lastUpdated.value = new Date()
   } catch (e: any) {
@@ -307,73 +341,24 @@ async function openDetail(d: Deal) {
 async function act(d: Deal, action: UserAction) {
   await setDealAction(d.id, action)
   d.user_action = action
-  if (filters.show === 'active' && (action === 'dismissed' || action === 'passed')) {
+  const hides = action === 'dismissed' || action === 'passed' || (nearMe.value && action === 'bought')
+  if (hides && (nearMe.value || filters.show === 'active')) {
     deals.value = deals.value.filter(x => x.id !== d.id)
+    near.value?.zones.forEach(z => (z.deals = z.deals.filter(x => x.id !== d.id)))
     selected.value = null
   }
 }
 
 // ── formatting ────────────────────────────────────────────────────────────────
-const money = (v: string | number | null | undefined) =>
-  v === null || v === undefined || v === '' ? '—' : `$${Math.round(Number(v)).toLocaleString()}`
-const fmtProfit = (v: string | null) => {
-  if (v === null) return '—'
-  const n = Math.round(Number(v))
-  return `${n >= 0 ? '+' : '−'}$${Math.abs(n).toLocaleString()}`
-}
-const fitLabel = (f: FitResult) => {
-  const who = f.profile === 'Me' ? 'you' : f.profile
-  const base = { fit: `Fits ${who}`, close: `Close fit for ${who}`, no: `Doesn't fit ${who}`, unknown: `Size unknown for ${who}` }[f.status]
-  return f.wishlist_hits.length ? `★ ${base}` : base
-}
-const fitBadgeClass = (f: FitResult) =>
-  f.status === 'fit' ? 'bg-emerald-500 text-white' : 'bg-yellow-600/90 text-white'
-const fitPanelClass = (f: FitResult) => ({
-  fit: 'bg-emerald-900/30 border-emerald-700/60 text-emerald-100',
-  close: 'bg-yellow-900/20 border-yellow-700/50 text-yellow-100',
-  no: 'bg-[#2C2C2E] border-gray-800 text-gray-300',
-  unknown: 'bg-[#2C2C2E] border-gray-800 text-gray-300',
-}[f.status])
-const isHot = (d: Deal) => Number(d.est_profit) >= HOT_PROFIT && (d.confidence || 0) >= HOT_CONFIDENCE
-const profitClass = (d: Deal) => {
-  const p = Number(d.est_profit)
-  if (p >= HOT_PROFIT) return 'bg-green-600 text-white'
-  if (p > 0) return 'bg-green-800 text-green-100'
-  return 'bg-red-800 text-red-100'
-}
-const gradeClass = (g: string) => ({
-  A: 'bg-green-800 text-green-100', B: 'bg-lime-800 text-lime-100',
-  C: 'bg-yellow-800 text-yellow-100', D: 'bg-red-800 text-red-100',
-}[g] || 'bg-gray-700 text-gray-200')
-const categoryLabel = (c: string) =>
-  ({ ski: 'Skis', ski_boot: 'Boots', snowboard: 'Snowboard', bundle: 'Bundle' } as Record<string, string>)[c] || c
-const sizeLabel = (d: Deal) => {
-  if (d.size_cm) return `${d.size_cm}cm`
-  if (d.boot_mondo) return `Mondo ${Number(d.boot_mondo)}`
-  return d.size_text || ''
-}
-const includesLabel = (d: Deal) => {
-  const i = d.includes || {}
-  const parts: string[] = []
-  if (i.bindings) parts.push(i.bindings_model ? `bindings (${i.bindings_model})` : 'bindings')
-  if (i.boots) parts.push('boots')
-  if (i.poles) parts.push('poles')
-  if (i.other) parts.push(i.other)
-  return parts.join(', ')
-}
-const ago = (iso: string | null) => {
-  if (!iso) return ''
-  const mins = Math.max(0, Math.round((now.value - new Date(iso).getTime()) / 60000))
-  if (mins < 60) return `${mins}m ago`
-  if (mins < 1440) return `${Math.round(mins / 60)}h ago`
-  return `${Math.round(mins / 1440)}d ago`
-}
+const ago = (iso: string | null) => agoFrom(now.value, iso)
 const lastUpdatedLabel = computed(() => (lastUpdated.value ? ago(lastUpdated.value.toISOString()) : '—'))
 
 // ── lifecycle ─────────────────────────────────────────────────────────────────
 let refreshTimer: number | undefined
 let clockTimer: number | undefined
 watch(filters, load, { deep: true })
+watch([nearMe, nearFitsOnly], load)
+watch(() => route.query.zone, z => { if (!nearMe.value) filters.zone = ((z as string) || '') as Zone })
 onMounted(() => {
   load()
   fetchProfiles().then(p => (noProfile.value = !p.some(x => x.is_active))).catch(() => {})

@@ -25,6 +25,12 @@ const routes = [
     meta: { requiresAuth: true }
   },
   {
+    path: '/near-me',
+    name: 'near-me',
+    component: DealsView,
+    meta: { requiresAuth: true }
+  },
+  {
     path: '/tracked',
     name: 'tracked',
     component: TrackedView,
