@@ -823,3 +823,15 @@ class TrackingTests(TestCase):
         r = c.post("/api/gear/tracked/", {"name": "Volkl Mantra", "category": "ski", "brand": "Volkl",
                                           "keywords": ["mantra"]}, format="json")
         self.assertEqual(r.status_code, 201)
+
+
+class SlidingConfidenceTests(TestCase):
+    def test_required_confidence_slides_with_profit(self):
+        from .fit import required_confidence
+        self.assertEqual(required_confidence(150, 60), 60)
+        self.assertEqual(required_confidence(299.99, 60), 60)
+        self.assertEqual(required_confidence(300, 60), 45)
+        self.assertEqual(required_confidence(557.6, 60), 35)
+        self.assertEqual(required_confidence(None, 60), 60)
+        # never stricter than the configured base
+        self.assertEqual(required_confidence(600, 30), 30)

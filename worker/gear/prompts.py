@@ -122,8 +122,9 @@ photos. Be precise and conservative.
   C well used (base scratches, edge rust, topsheet chips), D damaged (core shots,
   delam, cracked shell/cuff, broken edges, packed-out liners). "?" if unclear.
 - red_flags: e.g. "rental fleet", "possible delamination", "no photos of base",
-  "bindings not indemnified/very old", "price seems too good—possible scam",
-  "shipping only", "trade only".
+  "bindings not indemnified/very old", "shipping only", "trade only",
+  "stock/catalog photos", "seller out of town / asks for deposit".
+  A low price alone is NOT a red flag — cheap motivated sellers are the point.
 - catalog_match_id: if one of the KNOWN CATALOG ITEMS is the same product (same
   brand+model, overlapping years), return its id; otherwise null.
 - retail_price_new_usd: approximate MSRP when new, if you know it.

@@ -19,7 +19,7 @@ from typing import Callable, List, Optional
 import httpx
 from django.utils import timezone
 
-from apps.gear.fit import is_alertable_fit
+from apps.gear.fit import is_alertable_fit, required_confidence
 from apps.gear.models import AlertRule, GearListing, PipelineEvent, RiderProfile
 
 from .db import retry_on_locked
@@ -42,7 +42,8 @@ def matching_rules(listing: GearListing, rules: List[AlertRule]) -> List[AlertRu
             continue
         if r.category and r.category != listing.category:
             continue
-        if listing.est_profit < r.min_profit or listing.confidence < r.min_confidence:
+        if (listing.est_profit < r.min_profit
+                or listing.confidence < required_confidence(listing.est_profit, r.min_confidence)):
             continue
         if r.max_distance_mi and listing.distance_mi is not None and listing.distance_mi > r.max_distance_mi:
             continue

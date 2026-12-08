@@ -272,11 +272,28 @@ def best_fit(listing, profiles: Iterable) -> Optional[dict]:
     return best[1] if best else None
 
 
+# Bigger potential profit justifies alerting on a shakier estimate: (profit ≥, max confidence needed).
+CONFIDENCE_SLIDE = ((Decimal("500"), 35), (Decimal("300"), 45))
+
+
+def required_confidence(profit, base: int = 60) -> int:
+    """Confidence needed to alert at this profit: `base` normally, relaxed for big wins."""
+    if profit is None:
+        return base
+    profit = Decimal(str(profit))
+    for floor, conf in CONFIDENCE_SLIDE:
+        if profit >= floor:
+            return min(base, conf)
+    return base
+
+
 def is_alertable_fit(listing, p, min_confidence: int = 60) -> Optional[dict]:
     """A profile alert fires for a good-confidence deal that fits, is in budget, and meets the profit floor."""
     if not p.is_active or not p.alert_on_fit:
         return None
-    if listing.est_profit is None or listing.confidence is None or listing.confidence < min_confidence:
+    if listing.est_profit is None or listing.confidence is None:
+        return None
+    if listing.confidence < required_confidence(listing.est_profit, min_confidence):
         return None
     r = fit_for_profile(listing, p)
     if not r or r["over_budget"]:

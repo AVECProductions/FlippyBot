@@ -12,6 +12,10 @@ from typing import List, Optional
 
 # ─── Tier 0 rules (prioritizer) ───────────────────────────────────────────────
 
+# A low price is the deal itself, not a risk: don't let "too good to be true" flags
+# dock confidence. Concrete scam signals (shipping only, stock photos…) still count.
+CHEAP_PRICE_FLAG_RE = re.compile(r"too good|too cheap|suspiciously low|(low|cheap) price", re.IGNORECASE)
+
 WANTED_RE = re.compile(r"\b(wanted|wtb|iso|in search of|looking for)\b", re.IGNORECASE)
 
 
@@ -107,8 +111,9 @@ def compute_deal(d: DealInputs) -> DealResult:
         adjustments["unknown_distance"] = -5
     if d.condition_grade == "?":
         adjustments["unknown_condition"] = -10
-    if d.red_flags:
-        adjustments["red_flags"] = -5 * min(len(d.red_flags), 4)
+    flags = [f for f in d.red_flags if not CHEAP_PRICE_FLAG_RE.search(f)]
+    if flags:
+        adjustments["red_flags"] = -5 * min(len(flags), 4)
     conf = int(max(0, min(100, conf + sum(adjustments.values()))))
 
     score = round(profit * conf / 100, 2) if profit is not None else None
