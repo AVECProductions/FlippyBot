@@ -19,6 +19,7 @@ from typing import List, Optional, Sequence
 import httpx
 
 from .fit import best_fit, board_range, ski_range
+from .media import image_mime
 from .pricing import cost_usd
 from .models import GearListing, ListingChatMessage, PipelineSettings, RiderProfile
 
@@ -126,7 +127,7 @@ def _photo_bytes(urls: tuple) -> tuple:
                 break
             try:
                 r = c.get(u)
-                if r.status_code == 200 and r.content:
+                if r.status_code == 200 and r.content and image_mime(r.content):
                     out.append(r.content)
             except Exception:
                 pass
@@ -174,7 +175,7 @@ def reply(listing: GearListing, user, message: str) -> ListingChatMessage:
     for m in history:
         contents.append(types.Content(role="user" if m.role == "user" else "model",
                                       parts=[types.Part.from_text(text=m.content)]))
-    parts = [types.Part.from_bytes(data=b, mime_type="image/jpeg")
+    parts = [types.Part.from_bytes(data=b, mime_type=image_mime(b))
              for b in _photo_bytes(tuple(listing.photos or ()))]
     parts.append(types.Part.from_text(text=message))
     contents.append(types.Content(role="user", parts=parts))

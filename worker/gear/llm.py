@@ -67,6 +67,8 @@ def _provider_error(e: Exception) -> bool:
 
 
 def download_images(urls: Sequence[str], limit: int = 3, timeout: float = 10.0) -> List[bytes]:
+    """Download up to `limit` real images. Videos and other non-images are skipped."""
+    from apps.gear.media import image_mime
     out: List[bytes] = []
     with httpx.Client(timeout=timeout, headers={"User-Agent": IMAGE_UA}, follow_redirects=True) as client:
         for url in urls:
@@ -74,7 +76,7 @@ def download_images(urls: Sequence[str], limit: int = 3, timeout: float = 10.0) 
                 break
             try:
                 r = client.get(url)
-                if r.status_code == 200 and r.content:
+                if r.status_code == 200 and r.content and image_mime(r.content):
                     out.append(r.content)
             except Exception as e:
                 log.debug(f"image download failed: {e}")
@@ -148,10 +150,12 @@ class GeminiLLM:
 
     def _generate_once(self, model, schema, prompt, system, images, temperature, max_output_tokens) -> LLMResult:
         from google.genai import types
+        from apps.gear.media import image_mime
 
+        images = [img for img in images if image_mime(img)]
         contents: list = [prompt]
         for img in images:
-            contents.append(types.Part.from_bytes(data=img, mime_type="image/jpeg"))
+            contents.append(types.Part.from_bytes(data=img, mime_type=image_mime(img)))
 
         config = types.GenerateContentConfig(
             temperature=temperature,
