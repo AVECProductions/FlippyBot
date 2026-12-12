@@ -98,6 +98,36 @@ SELLER_RE = re.compile(r"Seller details\s*\n\s*([^\n]{1,60})\s*\n\s*\((\d+)\)")
 JOINED_RE = re.compile(r"Joined Facebook in (\d{4})")
 BRAND_RE = re.compile(r"\nBrand\s*\n\s*([^\n]{1,40})")
 
+# Label/value pairs FB renders between "Details" and the seller's description.
+DETAIL_ATTR_LABELS = {"condition", "brand", "color", "colour", "material", "band color", "size", "model"}
+# Where this listing's own content ends and FB's feeds (other listings, reviews) begin.
+OWN_TEXT_END_RE = re.compile(r"\n(?:Seller review|Related searches|Today's picks)\b")
+DESCRIPTION_END = ("Seller information", "Seller details", "Related searches", "Today's picks")
+
+
+def own_page_text(text: str) -> str:
+    """Page text up to the related-listings / reviews feeds, which are other people's items."""
+    m = OWN_TEXT_END_RE.search(text or "")
+    return text[:m.start()] if m else (text or "")
+
+
+def extract_description(text: str) -> str:
+    """The seller's description: after the Details attributes, before the location/seller block."""
+    i = (text or "").find("\nDetails\n")
+    if i < 0:
+        return ""
+    lines = text[i + len("\nDetails\n"):].split("\n")
+    k = 0
+    while k + 1 < len(lines) and lines[k].strip().lower() in DETAIL_ATTR_LABELS:
+        k += 2
+    body = []
+    for ln in lines[k:]:
+        s = ln.strip()
+        if "Location is approximate" in s or s in DESCRIPTION_END:
+            break
+        body.append(ln.rstrip())
+    return "\n".join(body).strip()
+
 
 class LoginWall(Exception):
     pass
@@ -177,16 +207,24 @@ def parse_detail(raw: dict) -> dict:
         seller["highly_rated"] = True
     bm = BRAND_RE.search(text)
 
+    own = own_page_text(text)
+    description = extract_description(own)
+    if not description:
+        # Unusual layout: trust the DOM pick only if it really is on this listing's part of the page
+        # (the longest-span heuristic often lands on a "Today's picks" title).
+        dom = (raw.get("description") or "").strip()
+        description = dom if dom and dom[:80] in own else ""
+
     return {
         "title": raw.get("title", ""),
-        "description": raw.get("description", ""),
+        "description": description,
         "photos": raw.get("photos", []) or [],
         "condition": cond.group(1).strip() if cond else "",
         "listed": parse_listed_ago(text),
         "price": price,
         "seller": seller,
         "brand_field": bm.group(1).strip() if bm else "",
-        "page_text": text,
+        "page_text": own,
     }
 
 

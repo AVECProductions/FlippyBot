@@ -61,6 +61,7 @@ class DealInputs:
     cost_per_mile: float
     shipping_only: bool = False
     multi_item: bool = False
+    priced_separately: bool = False   # several items, each with its own price
     red_flags: List[str] = field(default_factory=list)
     condition_grade: str = "?"
 
@@ -107,6 +108,8 @@ def compute_deal(d: DealInputs) -> DealResult:
         adjustments["shipping_only"] = -15
     if d.multi_item:
         adjustments["multi_item"] = -10
+    if d.priced_separately:
+        adjustments["priced_separately"] = -10
     if d.distance_mi is None and not d.shipping_only:
         adjustments["unknown_distance"] = -5
     if d.condition_grade == "?":

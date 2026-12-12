@@ -104,6 +104,8 @@ class Identification(BaseModel):
     catalog_match_id: Optional[int]
     retail_price_new_usd: Optional[int]
     id_confidence: int
+    priced_separately: bool = False
+    item_asking_usd: Optional[int] = None
 
 
 IDENTIFY_SYSTEM = MARKET_CONTEXT + """
@@ -115,8 +117,21 @@ photos. Be precise and conservative.
 - model_year_min/max: plausible production years from graphics/specs/description; null if unknown.
 - size_cm: ski/board length in cm. boot_mondo: boot mondopoint (convert US sizes:
   men's US 9 ≈ 27.0, women's US 8 ≈ 25.0). size_text: size as written.
-- is_multi_item: several pairs/boards or a lot; then describe the most valuable item
-  in brand/model and list the rest in includes.other.
+- FIRST decide what the asking price actually buys. Sellers often post several items in
+  one listing with a separate price for each ("Excavator 154 - $300, Alchemist 163 - $350"),
+  or tiered prices ("$450 skis only, $850 with bindings"). Then:
+  - priced_separately: true. The listing's asking price does NOT buy everything shown.
+  - Identify ONLY the item/package the asking price buys: the one whose stated price
+    equals the asking price; if none matches, the one that best fits the title and first
+    photo. NEVER pick the most valuable item just because it is in the listing.
+  - item_asking_usd: the seller's stated price for the item you identified, when the
+    description states one (e.g. 350 for the Alchemist); null if no price is stated for it.
+  - includes: only what that price includes ("$450 skis only" → bindings false).
+  - Mention the other items briefly in condition_notes.
+  Otherwise priced_separately false and item_asking_usd null.
+- is_multi_item: the asking price buys several pairs/boards or a lot together
+  ("$150 takes all"); then describe the most valuable item in brand/model and list the
+  rest in includes.other.
 - includes: bindings (and model if stated/visible), boots, poles, other.
 - condition_grade from photos + text: A like new / barely used, B good with normal wear,
   C well used (base scratches, edge rust, topsheet chips), D damaged (core shots,

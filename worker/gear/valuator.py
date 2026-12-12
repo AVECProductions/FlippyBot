@@ -37,13 +37,26 @@ def local_comps(listing: GearListing) -> dict:
           .exclude(category="bundle")
           .filter(**size_window(listing.category, listing.size_cm,
                                 float(listing.boot_mondo) if listing.boot_mondo else None)))
-    return comps_stats([float(p) for p in qs.values_list("asking_price", flat=True)])
+    # Multi-item listings' card price belongs to some other item: not a comp.
+    return comps_stats([float(p) for p, ident in qs.values_list("asking_price", "identification")
+                        if not ((ident or {}).get("identify") or {}).get("priced_separately")])
+
+
+def item_asking_price(listing: GearListing, ident: dict) -> tuple:
+    """What the identified item actually costs. In a multi-item listing with separate prices
+    ("Excavator $300, Alchemist $350") the card price belongs to some other item, so use the
+    seller's stated price for the item we identified."""
+    card = float(listing.asking_price) if listing.asking_price is not None else None
+    stated = ident.get("item_asking_usd")
+    if ident.get("priced_separately") and stated and stated > 0:
+        return float(stated), "item_price_in_description"
+    return card, "listing_price"
 
 
 def value_listing(listing: GearListing, llm, settings: PipelineSettings, service: str = "valuator"):
     ident = (listing.identification or {}).get("identify", {})
     local = local_comps(listing)
-    asking = float(listing.asking_price) if listing.asking_price is not None else None
+    asking, asking_source = item_asking_price(listing, ident)
 
     val, res = None, None
     if local.get("n", 0) < LOCAL_ONLY_MIN_COMPS:
@@ -65,15 +78,16 @@ def value_listing(listing: GearListing, llm, settings: PipelineSettings, service
         cost_per_mile=float(settings.pickup_cost_per_mile),
         shipping_only=is_shipping_only(listing.city_text),
         multi_item=bool(ident.get("is_multi_item")) or listing.category == "bundle",
+        priced_separately=bool(ident.get("priced_separately")),
         red_flags=ident.get("red_flags") or [],
         condition_grade=listing.condition_grade or "?",
     ))
-    _save_valuation(listing, deal, val, res, service)
+    _save_valuation(listing, deal, val, res, service, asking_source)
     return deal
 
 
 @retry_on_locked
-def _save_valuation(listing, deal, val, res, service):
+def _save_valuation(listing, deal, val, res, service, asking_source="listing_price"):
     with transaction.atomic():
         listing.est_resale_value = Decimal(str(deal.resale)) if deal.resale is not None else None
         listing.est_profit = Decimal(str(deal.profit)) if deal.profit is not None else None
@@ -83,6 +97,7 @@ def _save_valuation(listing, deal, val, res, service):
             **deal.breakdown,
             "llm": val.model_dump() if val else None,
             "pickup_note": PICKUP_NOTES.get(listing.zone, ""),
+            "asking_source": asking_source,
             "valued_at": timezone.now().isoformat(),
         }
         queue.advance(

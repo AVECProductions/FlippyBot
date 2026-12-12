@@ -238,6 +238,23 @@ class DetailParseTests(SimpleTestCase):
         self.assertEqual(parse_listed_ago("Listed 3 hours ago in Boulder, CO")["minutes_ago"], 180)
         self.assertEqual(parse_listed_ago("Listed about an hour ago")["minutes_ago"], 60)
 
+    def test_description_ignores_related_listings(self):
+        """The longest span on the page is often a 'Today's picks' title, not the seller's text."""
+        text = ("Lange Lx130 ski boots\n$100$150\nListed a week ago in Denver, CO\nDetails\nCondition\nNew\n"
+                "Lange Lx130 ski boots new in box\nDenver, CO · Location is approximate\nSeller information\n"
+                "Seller details\nVictor\n(29)\nRelated searches\nski boots\nToday's picks\n$65\n"
+                "New Balance Men's 442 V2 Team Tf - Soccer Turf Shoes - Size 9\nSan Francisco, CA")
+        d = parse_detail({"page_text": text, "photos": ["x"],
+                          "description": "New Balance Men's 442 V2 Team Tf - Soccer Turf Shoes - Size 9"})
+        self.assertEqual(d["description"], "Lange Lx130 ski boots new in box")
+        self.assertNotIn("Soccer", d["page_text"])
+        self.assertEqual(d["seller"]["name"], "Victor")
+
+    def test_description_multiline_with_attributes(self):
+        text = ("X\n$1\nDetails\nCondition\nUsed - Good\nBrand\nJones\nColor\nBlack\nLine one\n\nLine two\n"
+                "Seller information\n")
+        self.assertEqual(parse_detail({"page_text": text, "photos": ["x"]})["description"], "Line one\n\nLine two")
+
     def test_unavailable(self):
         with self.assertRaises(ListingUnavailable):
             parse_detail({"page_text": "This listing is no longer available", "photos": []})
@@ -374,6 +391,23 @@ class PipelineStageTests(TestCase):
         self.assertEqual(llm.calls, [])                              # no LLM needed
         self.assertEqual(deal.breakdown["local_comps"]["n"], 5)      # 150cm excluded by size window
         self.assertAlmostEqual(deal.resale, 450 * 0.88)
+
+    def test_valuator_uses_item_price_for_separately_priced_listing(self):
+        """'K2 boards' card says $123 but the identified Alchemist is listed at $350 in the description."""
+        from gear.valuator import value_listing
+        ci = CatalogItem.objects.create(category="snowboard", brand="K2", model="Alchemist")
+        ident = make_ident(category="snowboard", priced_separately=True, item_asking_usd=350)
+        l = self._listing("ms", "K2/Bataleon Snowboards", 123, stage=Stage.IDENTIFIED, catalog_item=ci,
+                          category="snowboard", size_cm=163, id_confidence=90, condition_grade="B",
+                          identification={"identify": ident.model_dump()})
+        val = P.Valuation(resale_value_usd=400, quick_sale_usd=330, sell_days_estimate=10, demand="high",
+                          confidence=80, reasoning="")
+        deal = value_listing(queue.claim(Stage.IDENTIFIED, "valuator")[0], StubLLM(value=val), self.settings)
+        self.assertEqual(deal.breakdown["asking"], 350.0)               # not the $123 card price
+        self.assertEqual(deal.profit, 30.0)                              # 400 - 350 - 0 - 20
+        self.assertEqual(deal.breakdown["confidence_adjustments"]["priced_separately"], -10)
+        l.refresh_from_db()
+        self.assertEqual(l.valuation["asking_source"], "item_price_in_description")
 
     def test_price_drop_requeues_judged(self):
         loc = MarketLocation.objects.create(name="Denver", fb_slug="denver")
@@ -747,6 +781,19 @@ class BootShapeTests(TestCase):
         r = fit_for_profile(self._boot("Atomic", "Hawx Magna 120"), self.p)
         self.assertEqual(r["status"], "no")
         self.assertIn("swim", " ".join(r["reasons"]))
+
+
+class ImageMimeTests(SimpleTestCase):
+    """A listing video's MP4 sent as image/jpeg made Gemini 400 and failed the listing."""
+
+    def test_sniffs_images_and_rejects_video(self):
+        from .media import image_mime
+        self.assertEqual(image_mime(b"\xff\xd8\xff\xe0\x00\x10JFIF"), "image/jpeg")
+        self.assertEqual(image_mime(b"\x89PNG\r\n\x1a\n...."), "image/png")
+        self.assertEqual(image_mime(b"RIFF\x00\x00\x00\x00WEBPVP8 "), "image/webp")
+        self.assertIsNone(image_mime(b"\x00\x00\x00 ftypisom"))       # MP4
+        self.assertIsNone(image_mime(b"URL signature expired"))
+        self.assertIsNone(image_mime(b""))
 
 
 class PricingTests(SimpleTestCase):
